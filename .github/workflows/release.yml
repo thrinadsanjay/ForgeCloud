@@ -42,6 +42,12 @@ jobs:
         run: |
           find backend/src -name '*.js' -print0 | xargs -0 -n1 node --check
           sh -n build.sh
+      - name: Unit tests (backend)
+        working-directory: backend
+        run: |
+          npm ci --no-audit --no-fund
+          npx prisma generate
+          npm test
       - name: Check the release files (placeholder digests)
         run: |
           zero="sha256:$(printf '0%.0s' $(seq 64))"
