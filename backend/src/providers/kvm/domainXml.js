@@ -54,6 +54,7 @@ export function parseMetadata(xml) {
  * @param o.network     libvirt network name, or "bridge:<br>"
  * @param o.accel       "kvm" (hardware) or "qemu" (TCG emulation, no /dev/kvm)
  * @param o.meta        metadata attributes
+ * @param o.extraDisks  more qcow2 disks: [{ path, target }] (vdb, vdc, ...)
  */
 export function buildDomainXml(o) {
   const cpu = Math.max(1, Math.floor(Number(o.cpu) || 1));
@@ -90,6 +91,13 @@ export function buildDomainXml(o) {
     `      <source file="${xmlEscape(o.diskPath)}"/>`,
     `      <target dev="vda" bus="virtio"/>`,
     `    </disk>`,
+    ...(o.extraDisks || []).flatMap((d) => [
+      `    <disk type="file" device="disk">`,
+      `      <driver name="qemu" type="qcow2" discard="unmap"/>`,
+      `      <source file="${xmlEscape(d.path)}"/>`,
+      `      <target dev="${xmlEscape(d.target)}" bus="virtio"/>`,
+      `    </disk>`,
+    ]),
     `    ${iface}`,
     `    <channel type="unix"><target type="virtio" name="org.qemu.guest_agent.0"/></channel>`,
     `    <serial type="pty"><target port="0"/></serial>`,

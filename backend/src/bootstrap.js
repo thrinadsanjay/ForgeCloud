@@ -19,6 +19,7 @@ import { hydrateCatalog } from "./services/catalogService.js";
 import { hydrateServiceNowTickets } from "./services/servicenowTicketStore.js";
 import { hydrateDockerHosts } from "./services/dockerHostStore.js";
 import { hydrateKvmHosts } from "./providers/kvm/kvmHostStore.js";
+import { hydrateKvmBackupJobs } from "./services/kvmBackupScheduler.js";
 import { hydrateAppBlueprints, seedAppBlueprintsIfEmpty } from "./services/appCatalogService.js";
 import { seedDefaults } from "./scripts/seed-defaults.js";
 import { importJsonIfPresent } from "./scripts/migrate-json-to-db.js";
@@ -53,6 +54,7 @@ export async function bootstrap() {
   await hydrateCatalog();
   await hydrateDockerHosts();
   await hydrateKvmHosts();
+  await hydrateKvmBackupJobs();
   await hydrateAppBlueprints();
   await hydrateCostRates();
   applyToEnv();

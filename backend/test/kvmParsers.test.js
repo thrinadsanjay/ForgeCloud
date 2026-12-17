@@ -101,7 +101,8 @@ test("parseNodeinfo", () => {
 test("capabilities gate what the UI offers", () => {
   assert.equal(providerName(101), "proxmox");
   assert.equal(providerName(`kvm:h1:${UUID}`), "kvm");
-  assert.equal(capabilitiesFor(`kvm:h1:${UUID}`), capabilities);
+  // An unknown host has no backup directory, so no backups.
+  assert.deepEqual(capabilitiesFor(`kvm:h1:${UUID}`), { ...capabilities, backups: false });
   assert.equal(capabilitiesFor(101), PROXMOX_CAPABILITIES);
   assert.equal(capabilities.backups, false);
   assert.equal(capabilities.containers, false);

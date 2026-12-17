@@ -11,6 +11,8 @@ const ADDRESS_RE = /^[A-Za-z0-9.:\-[\]]{1,253}$/;
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 // libvirt object names we pass to virsh (pools, networks, bridges, volumes).
 export const LIBVIRT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+// Absolute path, not "/" itself; checked again for "." and ".." segments.
+export const BACKUP_DIR_RE = /^(\/[A-Za-z0-9._-]+)+$/;
 const URI_RE = /^qemu(\+[a-z]+)?:\/\/[A-Za-z0-9._@:-]*\/(system|session)$/;
 
 function rowToHost(row) {
@@ -26,6 +28,7 @@ function rowToHost(row) {
     storagePool: row.storagePool || "default",
     templatePool: row.templatePool || "default",
     network: row.network || "default",
+    backupDir: row.backupDir || "",
     templates: row.templates && typeof row.templates === "object" ? row.templates : {},
     enabled: row.enabled !== false,
     createdAt: row.createdAt?.toISOString?.() || row.createdAt,
@@ -51,6 +54,7 @@ function persist(host) {
     storagePool: host.storagePool,
     templatePool: host.templatePool,
     network: host.network,
+    backupDir: host.backupDir || "",
     templates: host.templates || {},
     enabled: host.enabled !== false,
   };
@@ -134,6 +138,13 @@ function validate(input, { partial = false } = {}) {
     if (!LIBVIRT_NAME_RE.test(name)) throw badRequest("Network must be a libvirt network name or bridge:<name>");
     out.network = v;
   }
+  if (has("backupDir")) {
+    const dir = String(input.backupDir || "").trim().replace(/\/+$/, "");
+    if (dir && (!BACKUP_DIR_RE.test(dir) || dir.split("/").some((seg) => seg === "." || seg === ".."))) {
+      throw badRequest("Backup directory must be an absolute path of letters, digits, '.', '_', '-' and '/', e.g. /var/lib/libvirt/backups");
+    }
+    out.backupDir = dir;
+  }
   if (has("enabled")) out.enabled = input.enabled !== false;
   return out;
 }
@@ -151,6 +162,7 @@ export function createKvmHost(input) {
     storagePool: "default",
     templatePool: "default",
     network: "default",
+    backupDir: "",
     templates: {},
     enabled: true,
     createdAt: now,

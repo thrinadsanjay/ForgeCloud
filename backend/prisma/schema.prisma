@@ -342,9 +342,31 @@ model KvmHost {
   templatePool   String   @default("default")
   /// libvirt network name, or "bridge:<name>" for a host bridge.
   network        String   @default("default")
+  /// Absolute directory on the host for backup sets; empty disables KVM backups.
+  backupDir      String   @default("")
   /// Per-volume template metadata: { "<volume>": { osName, credUser, packageManager, enabled } }
   templates      Json     @default("{}")
   enabled        Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+}
+
+/// Scheduled backup of one KVM guest (Proxmox schedules live in Proxmox as vzdump jobs).
+model KvmBackupJob {
+  /// Guest ref: kvm:<hostId>:<domainUuid>
+  vmid       String    @id
+  enabled    Boolean   @default(true)
+  /// "HH:MM" daily or "mon HH:MM" weekly, in the server's time zone (TZ).
+  schedule   String
+  /// snapshot (live, no downtime) | suspend | stop
+  mode       String    @default("snapshot")
+  keepLast   Int       @default(3)
+  nextRunAt  DateTime?
+  lastRunAt  DateTime?
+  /// ok | failed | "" (never ran)
+  lastStatus String    @default("")
+  lastError  String    @default("")
+  createdBy  String    @default("")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }

@@ -3,8 +3,13 @@ import { pve, hypervisorFor, listAllGuests, toResourceId, resourceLabel, capabil
 import { enabledKvmHosts } from "../providers/kvm/kvmHostStore.js";
 import { logAudit } from "../services/auditService.js";
 import { requireAuth } from "../middleware/auth.js";
-import { getOwner, removeOwner, allOwners, setOwnerIp } from "../services/ownershipStore.js";
-import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired } from "../services/expiryStore.js";
+import { getOwner, removeOwner, allOwners, setOwnerIp, setOwner } from "../services/ownershipStore.js";
+import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired, setDefaultExpiry } from "../services/expiryStore.js";
+import { listBackups as kvmListBackups, deleteBackup as kvmDeleteBackup, restoreBackup as kvmRestoreBackup, activity as kvmActivity, isBackupId } from "../providers/kvm/kvmBackup.js";
+import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, kvmBackupStatus } from "../services/kvmBackupScheduler.js";
+import { serverTimeZone } from "../services/backupSchedule.js";
+import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
+import { parseKvmRef } from "../providers/refs.js";
 import { canSeeTags } from "../services/visibility.js";
 import { parseTags, sanitizeTag, envTag } from "../services/tags.js";
 import { listJobs } from "../services/jobStore.js";
@@ -261,12 +266,20 @@ router.post("/resources/:type/:vmid/:action(start|stop|shutdown|reboot|delete|re
     return res.status(403).json({ error: "Only admins can delete resources" });
   }
 
+  // A KVM backup or restore holds the guest's disks: no power changes meanwhile.
+  const busyWith = providerName(numericVmid) === "kvm" ? kvmActivity(numericVmid) : null;
+  if (busyWith) {
+    return res.status(409).json({ error: `A ${busyWith.kind} of this guest is ${busyWith.state || "running"}; try again when it has finished` });
+  }
+
   try {
     await fn({ vmid: numericVmid });
     if (action === "delete") {
       removeOwner(numericVmid);
       removeExpiry(numericVmid);
       osCache.delete(numericVmid);
+      // Backup sets stay on the host (as Proxmox keeps vzdump files); the schedule goes.
+      if (providerName(numericVmid) === "kvm") deleteKvmBackupJob(numericVmid);
     }
     logAudit({
       actor: req.user,
@@ -429,11 +442,28 @@ function parseKeepLast(job) {
   return null;
 }
 
-// Scheduled backups are Proxmox (vzdump) only for now; KVM backups are roadmap Phase 2.
-function rejectNonProxmoxBackup(res, id) {
-  if (providerName(id) === "proxmox") return false;
-  res.status(400).json({ error: "Backups for KVM guests are not available yet. Use snapshots, or see docs/roadmap-kvm-parity.md." });
-  return true;
+// KVM guests: Nexus Forge keeps the schedule and runs the backups itself
+// (services/kvmBackupScheduler.js); the backup "storage" is the host's backup directory.
+function kvmBackupTarget(id) {
+  const host = getKvmHost(parseKvmRef(id).hostId);
+  return host?.backupDir ? [{ storage: "backup-dir", path: host.backupDir, type: "dir" }] : [];
+}
+
+function kvmBackupConfig(id) {
+  const job = getKvmBackupJob(id);
+  return job
+    ? {
+      enabled: job.enabled,
+      storage: "backup-dir",
+      schedule: job.schedule,
+      mode: job.mode,
+      keepLast: job.keepLast,
+      nextRunAt: job.nextRunAt,
+      lastRunAt: job.lastRunAt,
+      lastStatus: job.lastStatus,
+      lastError: job.lastError,
+    }
+    : null;
 }
 
 function normalizeBackupJob(job) {
@@ -530,7 +560,15 @@ router.get("/resources/:type/:vmid/backup", async (req, res) => {
   const numericVmid = toResourceId(req.params.vmid);
   if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
-  if (rejectNonProxmoxBackup(res, numericVmid)) return;
+  if (providerName(numericVmid) === "kvm") {
+    return res.json({
+      provider: "kvm",
+      config: kvmBackupConfig(numericVmid),
+      storages: kvmBackupTarget(numericVmid),
+      timeZone: serverTimeZone(),
+      ...kvmBackupStatus(numericVmid),
+    });
+  }
   try {
     const [jobs, storages] = await Promise.all([
       pve.listBackupJobs().catch(() => []),
@@ -549,9 +587,18 @@ router.post("/resources/:type/:vmid/backup", async (req, res) => {
   const numericVmid = toResourceId(req.params.vmid);
   if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
-  if (rejectNonProxmoxBackup(res, numericVmid)) return;
 
   const { enabled, storage, schedule, mode = "snapshot", keepLast = 3 } = req.body || {};
+  if (providerName(numericVmid) === "kvm") {
+    if (!kvmBackupTarget(numericVmid).length) return res.status(409).json({ error: "This KVM host has no backup directory. Set one under Admin → KVM hosts." });
+    try {
+      const job = saveKvmBackupJob(numericVmid, { enabled, schedule, mode, keepLast, actor: req.user.username });
+      logAudit({ actor: req.user, action: `${type}.backup.configure`, target: resourceLabel(numericVmid), status: "success", detail: { schedule: job.schedule, mode, keepLast: job.keepLast, enabled: job.enabled } });
+      return res.json({ ok: true, config: kvmBackupConfig(numericVmid) });
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
+  }
   if (!storage) return res.status(400).json({ error: "storage is required" });
   if (!schedule || !String(schedule).trim()) return res.status(400).json({ error: "schedule is required" });
   if (!["snapshot", "suspend", "stop"].includes(mode)) return res.status(400).json({ error: "mode must be snapshot, suspend or stop" });
@@ -587,7 +634,11 @@ router.delete("/resources/:type/:vmid/backup", async (req, res) => {
   const numericVmid = toResourceId(req.params.vmid);
   if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
-  if (rejectNonProxmoxBackup(res, numericVmid)) return;
+  if (providerName(numericVmid) === "kvm") {
+    deleteKvmBackupJob(numericVmid);
+    logAudit({ actor: req.user, action: `${type}.backup.remove`, target: resourceLabel(numericVmid), status: "success" });
+    return res.json({ ok: true });
+  }
   try {
     const jobs = await pve.listBackupJobs().catch(() => []);
     const existing = jobs.find((j) => j.comment === backupComment(numericVmid));
@@ -605,8 +656,17 @@ router.post("/resources/:type/:vmid/backup/run", async (req, res) => {
   const numericVmid = toResourceId(req.params.vmid);
   if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
-  if (rejectNonProxmoxBackup(res, numericVmid)) return;
   const { storage, mode = "snapshot" } = req.body || {};
+  if (providerName(numericVmid) === "kvm") {
+    try {
+      const job = getKvmBackupJob(numericVmid);
+      startKvmBackup(numericVmid, { mode, keepLast: job?.keepLast || null, trigger: "manual", actor: req.user });
+      logAudit({ actor: req.user, action: `${type}.backup.run`, target: resourceLabel(numericVmid), status: "success", detail: { mode } });
+      return res.status(202).json({ ok: true, queued: true });
+    } catch (err) {
+      return res.status(err.status || 502).json({ error: err.message });
+    }
+  }
   if (!storage) return res.status(400).json({ error: "storage is required" });
   try {
     await pve.runBackup({ vmid: numericVmid, storage, mode });
@@ -614,6 +674,83 @@ router.post("/resources/:type/:vmid/backup/run", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(502).json({ error: err.message });
+  }
+});
+
+// --- Backup sets: list / delete / restore (KVM; Proxmox lists come later) ---
+
+function rejectProxmoxBackupSets(res, id) {
+  if (providerName(id) === "kvm") return false;
+  res.status(400).json({ error: "Listing and restoring Proxmox backups is not available in Nexus Forge yet; use the Proxmox UI." });
+  return true;
+}
+
+router.get("/resources/:type/:vmid/backups", async (req, res) => {
+  const { type } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  try {
+    res.json({ backups: await kvmListBackups({ vmid: id }), ...kvmBackupStatus(id) });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+router.delete("/resources/:type/:vmid/backups/:backupId", async (req, res) => {
+  const { type, backupId } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!isBackupId(backupId)) return res.status(400).json({ error: "Invalid backup id" });
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  try {
+    await kvmDeleteBackup({ vmid: id, id: backupId });
+    logAudit({ actor: req.user, action: `${type}.backup.delete`, target: resourceLabel(id), status: "success", detail: { backup: backupId } });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+// Restore. target "replace" (owners and admins): the stopped guest gets the
+// backup's disks. target "new" (admins only, since it creates a guest outside
+// the request/quota flow): a copy with a new identity, same owner and expiry policy.
+router.post("/resources/:type/:vmid/backups/:backupId/restore", async (req, res) => {
+  const { type, backupId } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!isBackupId(backupId)) return res.status(400).json({ error: "Invalid backup id" });
+  const target = req.body?.target === "replace" ? "replace" : "new";
+  if (target === "new" && req.user.role !== "admin") {
+    return res.status(403).json({ error: "Only admins can restore a backup as a new guest" });
+  }
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  const hostname = req.body?.hostname != null ? String(req.body.hostname).trim() : undefined;
+  if (hostname !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/.test(hostname)) {
+    return res.status(400).json({ error: "hostname: letters, digits and '-', up to 63 characters" });
+  }
+  try {
+    const result = await kvmRestoreBackup({ vmid: id, id: backupId, target, hostname, start: req.body?.start !== false });
+    if (target === "new") {
+      const owner = getOwner(id);
+      setOwner(result.vmid, { username: owner?.username || req.user.username, hostname: result.hostname });
+      const exp = getExpiry(id);
+      if (exp) setDefaultExpiry(result.vmid, { setBy: req.user.username, ttlDays: exp.ttlDays, type: "vm" });
+    }
+    logAudit({
+      actor: req.user,
+      action: `${type}.backup.restore`,
+      target: resourceLabel(id),
+      status: "success",
+      detail: { backup: backupId, target, newVmid: target === "new" ? result.vmid : undefined },
+    });
+    res.json({ ok: true, vmid: result.vmid, name: result.name || null });
+  } catch (err) {
+    logAudit({ actor: req.user, action: `${type}.backup.restore`, target: resourceLabel(id), status: "failure", detail: { backup: backupId, target, error: err.message } });
+    res.status(err.status || 502).json({ error: err.message });
   }
 });
 

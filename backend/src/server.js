@@ -31,6 +31,7 @@ import {
   attachK8sLogsWs,
 } from "./routes/containerWs.js";
 import { startExpiryEnforcer } from "./services/expiryEnforcer.js";
+import { startKvmBackupScheduler } from "./services/kvmBackupScheduler.js";
 import { startArchiveEnforcer } from "./services/archiveEnforcer.js";
 import { PRODUCT_NAME } from "./constants/brand.js";
 
@@ -85,5 +86,6 @@ const PORT = process.env.PORT || 4100;
 server.listen(PORT, () => {
   console.log(`${PRODUCT_NAME} backend listening on :${PORT}`);
   startExpiryEnforcer();
+  startKvmBackupScheduler();
   startArchiveEnforcer();
 });
