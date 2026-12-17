@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getExpiringResources } from "../api/client.js";
 import ExtendExpiryModal from "./ExtendExpiryModal.jsx";
 import { useToast } from "./ToastProvider.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 const WARN_WITHIN_DAYS = 7;
 const POLL_MS = 30 * 60 * 1000;
@@ -67,7 +68,7 @@ export default function ExpiryNotifier() {
           icon: "⏳",
           ttlMs: 0,
           title: `${r.type === "container" ? "Container" : "VM"} ${r.name} ${r.expired ? "expired" : "expiring soon"}`,
-          message: `${r.name} (VMID ${r.vmid}) ${describe(r)}`,
+          message: `${r.name} (${resourceLabel(r.vmid)}) ${describe(r)}`,
           actions: [
             {
               key: "renew",

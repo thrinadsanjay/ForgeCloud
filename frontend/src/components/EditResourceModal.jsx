@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { editResource, resizeResource, resourceAction } from "../api/client.js";
 import { useDialog } from "./DialogProvider.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 // Edit CPU / memory / disk for an existing VM or container.
 // Small changes (within the size policy) apply after a reboot the user confirms;
@@ -17,7 +18,7 @@ export default function EditResourceModal({ resource, onClose, onSaved }) {
   const [error, setError] = useState("");
 
   const minDisk = resource.maxdiskGB || 1;
-  const label = resource.name || `VMID ${resource.vmid}`;
+  const label = resource.name || resourceLabel(resource.vmid);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -84,7 +85,7 @@ export default function EditResourceModal({ resource, onClose, onSaved }) {
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal-card">
         <div className="modal-header">
-          <h3>Edit {resource.name || `VMID ${resource.vmid}`}</h3>
+          <h3>Edit {resource.name || resourceLabel(resource.vmid)}</h3>
           <button className="close-btn" onClick={onClose}>×</button>
         </div>
 

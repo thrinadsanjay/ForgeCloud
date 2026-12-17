@@ -11636,3 +11636,31 @@ button.linkish {
   text-underline-offset: 2px;
 }
 
+
+/* --- VM console (noVNC) --- */
+.console-modal { width: 1060px; height: 720px; }
+.console-screen { flex: 1; position: relative; overflow: hidden; background: #0d1320; }
+.console-status {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: #94a3b8; font-family: var(--font-mono); font-size: 13px; padding: 24px; text-align: center;
+}
+.console-cad-btn {
+  background: #1f2a40; color: #e2e8f0; border: 1px solid #29344a; border-radius: 6px;
+  font-family: var(--font-mono); font-size: 11.5px; padding: 3px 8px; cursor: pointer;
+}
+.console-cad-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Provider badge (Proxmox / KVM) on inventory rows and template cards */
+.provider-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line, #d0d7e2);
+  color: var(--muted, #5b6474); background: transparent; white-space: nowrap;
+}
+.provider-badge-kvm { color: #7c3aed; border-color: rgba(124, 58, 237, 0.35); }
+.provider-badge-proxmox { color: #e8590c; border-color: rgba(232, 89, 12, 0.35); }
+
+/* KVM host pre-flight checklist */
+.kvm-checklist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.kvm-checklist li { display: grid; grid-template-columns: 52px 110px 1fr; gap: 6px; align-items: baseline; }
+.kvm-checklist .badge { justify-self: start; }

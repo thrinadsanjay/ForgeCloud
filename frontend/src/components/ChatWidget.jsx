@@ -26,6 +26,7 @@ import ChatMarkdown from "./ChatMarkdown.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useFloatingPanel } from "../hooks/useFloatingPanel.js";
+import { resourceLabel } from "../lib/resourceId.js";
 import ProvisionForm, {
   DEFAULT_COST_RATES,
   FALLBACK_PACKAGE_IDS,
@@ -923,7 +924,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
     }
     if (job.status === "ready") {
       const lines = job.resources.map(
-        (r) => `  - ${r.hostname} (VMID ${r.vmid}${r.role ? `, ${r.role}` : ""})${r.ip ? ` — IP ${r.ip}` : ""}`
+        (r) => `  - ${r.hostname} (${resourceLabel(r.vmid)}${r.role ? `, ${r.role}` : ""})${r.ip ? ` — IP ${r.ip}` : ""}`
       );
       return `Job ${job.id} is ready:\n${lines.join("\n")}`;
     }
@@ -1106,7 +1107,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       if (m.resources?.length) {
         lines.push("### Resources", "");
         for (const r of m.resources) {
-          lines.push(`- ${r.hostname || "host"} (VMID ${r.vmid})${r.ip ? ` — ${r.ip}` : ""}`);
+          lines.push(`- ${r.hostname || "host"} (${resourceLabel(r.vmid)})${r.ip ? ` — ${r.ip}` : ""}`);
         }
         lines.push("");
       }
@@ -1211,7 +1212,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       await renewExpiringItem(item, 7);
       setMessages((m) => [
         ...m,
-        { role: "assistant", text: `Extended **${item.name || `VMID ${item.vmid}`}** by 7 days.`, offline: true },
+        { role: "assistant", text: `Extended **${item.name || resourceLabel(item.vmid)}** by 7 days.`, offline: true },
       ]);
     } catch (err) {
       setMessages((m) => [
@@ -1235,7 +1236,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       await resourceAction(r.type || "vm", r.vmid, "reboot");
       setMessages((m) => [
         ...m,
-        { role: "assistant", text: `Reboot started for **${r.name || `VMID ${r.vmid}`}**.`, offline: true },
+        { role: "assistant", text: `Reboot started for **${r.name || resourceLabel(r.vmid)}**.`, offline: true },
       ]);
     } catch (err) {
       setMessages((m) => [
@@ -1566,7 +1567,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
                     {m.expiringList.map((r) => (
                       <div key={`${r.type}-${r.vmid}`} className="chat-assist-row" role="listitem">
                         <div className="chat-assist-main">
-                          <strong className="mono">{r.name || `VMID ${r.vmid}`}</strong>
+                          <strong className="mono">{r.name || resourceLabel(r.vmid)}</strong>
                           <span className="muted">
                             {r.expired ? "Expired" : `${r.daysLeft}d left`}
                             {r.expiresAt ? ` · ${new Date(r.expiresAt).toLocaleDateString()}` : ""}

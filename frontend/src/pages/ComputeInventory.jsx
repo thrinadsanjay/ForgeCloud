@@ -4,6 +4,7 @@ import { getResources, resourceAction, confirmResizeReboot } from "../api/client
 import { useAuth } from "../context/AuthContext.jsx";
 import { useDialog } from "../components/DialogProvider.jsx";
 import TerminalModal from "../components/TerminalModal.jsx";
+import ConsoleModal from "../components/ConsoleModal.jsx";
 import EditResourceModal from "../components/EditResourceModal.jsx";
 import ExtendExpiryModal from "../components/ExtendExpiryModal.jsx";
 import PowerMenu from "../components/PowerMenu.jsx";
@@ -27,6 +28,7 @@ import {
 } from "../components/icons.jsx";
 import EmptyState from "../components/EmptyState.jsx";
 import ProviderStatusBanner from "../components/ProviderStatusBanner.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 import useProviderHealth from "../hooks/useProviderHealth.js";
 
 function fmtMem(b) {
@@ -138,7 +140,7 @@ function ExpiryCalendar({ resources, onRenew }) {
                   isSelected ? "is-selected" : "",
                   d < today ? "is-past" : "",
                 ].filter(Boolean).join(" ")}
-                title={items.length ? items.map((r) => r.name || `VMID ${r.vmid}`).join(", ") : undefined}
+                title={items.length ? items.map((r) => r.name || resourceLabel(r.vmid)).join(", ") : undefined}
                 onClick={() => {
                   if (items.length) setSelectedKey(k);
                 }}
@@ -172,7 +174,7 @@ function ExpiryCalendar({ resources, onRenew }) {
               {(activeItems.length ? activeItems : soon.slice(0, 4)).map((r) => (
                 <li key={`${r.type}-${r.vmid}`}>
                   <div className="expiry-cal-item-text">
-                    <span className="mono">{r.name || `VMID ${r.vmid}`}</span>
+                    <span className="mono">{r.name || resourceLabel(r.vmid)}</span>
                     <span className="muted">
                       {r.expired ? "Expired" : `${r.daysLeft ?? "?"}d left`}
                     </span>
@@ -206,7 +208,7 @@ function ExpiryCell({ r }) {
 export default function ComputeInventory() {
   const { isAdmin } = useAuth();
   const { confirm, alert } = useDialog();
-  const proxmox = useProviderHealth("proxmox");
+  const proxmox = useProviderHealth("compute");
   const [searchParams, setSearchParams] = useSearchParams();
   const rebootHandled = useRef(null);
   const [resources, setResources] = useState([]);
@@ -224,6 +226,7 @@ export default function ComputeInventory() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [connectTarget, setConnectTarget] = useState(null);  // { vmid, ip, hostname }
+  const [consoleTarget, setConsoleTarget] = useState(null);  // resource row (noVNC)
   const [editTarget, setEditTarget] = useState(null);        // resource being edited
   const [extendTarget, setExtendTarget] = useState(null);    // resource whose expiry is being extended
   const [snapshotTarget, setSnapshotTarget] = useState(null); // resource whose snapshots are managed
@@ -271,7 +274,7 @@ export default function ComputeInventory() {
     rebootHandled.current = requestId;
 
     const r = resources.find((x) => String(x.vmid) === String(vmid));
-    const label = r?.name || `VMID ${vmid}`;
+    const label = r?.name || resourceLabel(vmid);
     (async () => {
       const ok = await confirm({
         title: "Resize approved — reboot now?",
@@ -305,12 +308,12 @@ export default function ComputeInventory() {
     }
     if (action === "delete" && !(await confirm({
       title: "Delete resource",
-      message: `Delete ${r.name} (VMID ${r.vmid})? This cannot be undone.`,
+      message: `Delete ${r.name} (${resourceLabel(r.vmid)})? This cannot be undone.`,
       confirmLabel: "Delete", tone: "danger",
     }))) return;
     if (action === "reset" && !(await confirm({
       title: "Hard reset",
-      message: `Hard reset ${r.name} (VMID ${r.vmid})? This forcibly resets the machine without a clean shutdown and may cause data loss.`,
+      message: `Hard reset ${r.name} (${resourceLabel(r.vmid)})? This forcibly resets the machine without a clean shutdown and may cause data loss.`,
       confirmLabel: "Hard reset", tone: "danger",
     }))) return;
     setPending((p) => ({ ...p, [r.vmid]: action }));
@@ -367,7 +370,7 @@ export default function ComputeInventory() {
   return (
     <div className="compute-inventory">
       <ProviderStatusBanner
-        providerLabel="Proxmox"
+        providerLabel="compute (Proxmox / KVM)"
         checking={proxmox.checking}
         blocked={proxmox.blocked}
         message={proxmox.message}
@@ -480,7 +483,8 @@ export default function ComputeInventory() {
                     }
 
                     const actionItems = [
-                      running && { key: "console", label: "Console", icon: <IconTerminal size={15} />, onClick: () => setConnectTarget({ vmid: r.vmid, ip: r.ip, hostname: r.name || `VMID ${r.vmid}` }) },
+                      running && r.capabilities?.console && { key: "screen", label: "Screen console", icon: <IconServer size={15} />, onClick: () => setConsoleTarget(r) },
+                      running && { key: "console", label: "SSH terminal", icon: <IconTerminal size={15} />, onClick: () => setConnectTarget({ vmid: r.vmid, ip: r.ip, hostname: r.name || resourceLabel(r.vmid) }) },
                       { key: "edit", label: "Edit specs", icon: <IconEdit size={15} />, onClick: () => setEditTarget(r) },
                       (r.expiresAt || r.expired) && {
                         key: "renew",
@@ -488,8 +492,8 @@ export default function ComputeInventory() {
                         icon: <IconCalendarPlus size={15} />,
                         onClick: () => setExtendTarget(r),
                       },
-                      r.type === "vm" && { key: "snapshot", label: "Snapshot", icon: <IconCamera size={15} />, onClick: () => setSnapshotTarget(r) },
-                      r.type === "vm" && { key: "backup", label: "Configure backup", icon: <IconArchive size={15} />, onClick: () => setBackupTarget(r) },
+                      r.type === "vm" && r.capabilities?.snapshots !== false && { key: "snapshot", label: "Snapshot", icon: <IconCamera size={15} />, onClick: () => setSnapshotTarget(r) },
+                      r.type === "vm" && r.capabilities?.backups !== false && { key: "backup", label: "Configure backup", icon: <IconArchive size={15} />, onClick: () => setBackupTarget(r) },
                       isAdmin && { key: "delete", label: "Delete", icon: <IconTrash size={15} />, danger: true, onClick: () => act(r, "delete") },
                     ].filter(Boolean);
 
@@ -501,7 +505,11 @@ export default function ComputeInventory() {
 
                     return (
                       <tr key={`${r.type}-${r.vmid}`}>
-                        <td className="mono res-vmid">{r.vmid}</td>
+                        <td className="mono res-vmid" title={String(r.vmid)}>
+                          {r.provider === "kvm" ? (
+                            <span className="provider-badge provider-badge-kvm" title={`KVM guest ${r.vmid}`}>KVM</span>
+                          ) : r.vmid}
+                        </td>
                         <td>
                           <div className="res-name-cell">
                             <span className="resource-name">
@@ -576,6 +584,10 @@ export default function ComputeInventory() {
           hostname={connectTarget.hostname}
           onClose={() => setConnectTarget(null)}
         />
+      )}
+
+      {consoleTarget && (
+        <ConsoleModal resource={consoleTarget} onClose={() => setConsoleTarget(null)} />
       )}
 
       {snapshotTarget && (

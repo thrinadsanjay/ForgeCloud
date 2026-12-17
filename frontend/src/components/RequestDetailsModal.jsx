@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getRequestImpact } from "../api/client.js";
 import ServiceNowPanel from "./ServiceNowPanel.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 const GB = 1024 ** 3;
 
@@ -67,7 +68,7 @@ export default function RequestDetailsModal({ request, onApprove, onReject, onCl
 
   const p = request.payload || {};
   const isRenew = request.kind === "renew";
-  const target = p.hostname || p.hostnamePrefix || (p.vmid ? `VMID ${p.vmid}` : null) || p.templateId || p.stackId || "-";
+  const target = p.hostname || p.hostnamePrefix || (p.vmid ? resourceLabel(p.vmid) : null) || p.templateId || p.stackId || "-";
   const packages = Array.isArray(p.packages) ? p.packages.filter(Boolean) : [];
   const reviewing = request.status === "pending_approval" && typeof onApprove === "function";
   const os = impact?.details?.os;

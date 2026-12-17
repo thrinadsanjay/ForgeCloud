@@ -13,6 +13,7 @@ import { useFloatingPanel } from "../hooks/useFloatingPanel.js";
 import JobStatus from "../components/JobStatus.jsx";
 import RejectRequestModal from "../components/RejectRequestModal.jsx";
 import RequestDetailsModal from "../components/RequestDetailsModal.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 const TERMINAL_JOB = new Set(["ready", "failed", "cancelled", "rolled_back"]);
 
@@ -60,7 +61,7 @@ function jobTitle(job) {
 
 function requestTitle(r) {
   if (r.kind === "renew") {
-    return r.payload?.hostname || (r.payload?.vmid ? `Renew VMID ${r.payload.vmid}` : `Renew ${r.id}`);
+    return r.payload?.hostname || (r.payload?.vmid ? `Renew ${resourceLabel(r.payload.vmid)}` : `Renew ${r.id}`);
   }
   return r.payload?.hostname || r.payload?.hostnamePrefix || `Request ${r.id}`;
 }
