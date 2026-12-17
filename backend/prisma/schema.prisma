@@ -323,3 +323,27 @@ model DockerHost {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
+
+/// KVM/QEMU hypervisors managed agentlessly: libvirt (virsh) over SSH.
+model KvmHost {
+  id             String   @id
+  name           String
+  address        String
+  port           Int      @default(22)
+  sshUser        String   @default("root")
+  sshPrivateKey  String   @default("")
+  /// SHA256 fingerprint of the host key, pinned on first successful test (TOFU).
+  hostKeySha256  String   @default("")
+  libvirtUri     String   @default("qemu:///system")
+  /// Storage pool for new guest disks and seed ISOs.
+  storagePool    String   @default("default")
+  /// Pool whose qcow2/img volumes are offered as templates (base images).
+  templatePool   String   @default("default")
+  /// libvirt network name, or "bridge:<name>" for a host bridge.
+  network        String   @default("default")
+  /// Per-volume template metadata: { "<volume>": { osName, credUser, packageManager, enabled } }
+  templates      Json     @default("{}")
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}

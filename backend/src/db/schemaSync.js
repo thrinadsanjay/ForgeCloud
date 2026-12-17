@@ -7,9 +7,9 @@ const backendRoot = path.resolve(__dirname, "..", "..");
 
 export function syncSchema() {
   if (process.env.SKIP_DB_PUSH === "true") return;
-  // ChatSession replaced the old flat ChatMessage table; Prisma warns about
-  // data loss on that drop. Accept it so bootstrap can complete in Docker.
-  const acceptLoss = process.env.PRISMA_ACCEPT_DATA_LOSS !== "false";
+  // Destructive changes are refused unless explicitly allowed. Column type changes
+  // that would lose data belong in db/preSchemaMigrations.js instead.
+  const acceptLoss = process.env.PRISMA_ACCEPT_DATA_LOSS === "true";
   const args = ["npx", "prisma", "db", "push", "--skip-generate"];
   if (acceptLoss) args.push("--accept-data-loss");
   try {

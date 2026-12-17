@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
 import { logAudit } from "../services/auditService.js";
 import { getEffectiveSettings, updateSettings } from "../services/settingsStore.js";
-import { testConnection, clearPveNodeCache } from "../services/proxmoxService.js";
+import { testConnection, clearPveNodeCache } from "../providers/proxmox/proxmoxService.js";
 import { testConnection as testK3sConnection } from "../services/k3sService.js";
 import { testConnection as testServiceNowConnection } from "../services/servicenowService.js";
 import { testConnection as testIpamConnection } from "../services/ipamService.js";

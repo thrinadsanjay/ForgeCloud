@@ -1,4 +1,5 @@
-import * as pve from "./proxmoxService.js";
+import { pve, kvm, isKvmTemplateRef, isKvmRef, parseKvmTemplateRef, parseKvmRef } from "../providers/index.js";
+import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
 
 const GB = 1024 ** 3;
 
@@ -17,6 +18,27 @@ function levelFor(percent) {
 // full will the node be if I approve this" — on an over-committed lab, allocated
 // vCPU/RAM can exceed the physical total, which would make every request look
 // impossible. Live usage stays within the physical capacity.
+// The KVM host a request lands on (template for new builds, guest for resizes).
+function kvmHostForRequest(p) {
+  try {
+    if (isKvmTemplateRef(p.templateId)) return getKvmHost(parseKvmTemplateRef(p.templateId).hostId);
+    if (isKvmRef(p.vmid)) return getKvmHost(parseKvmRef(p.vmid).hostId);
+  } catch { /* not a KVM request */ }
+  return null;
+}
+
+async function getKvmHostUsage(host) {
+  const st = await kvm.hostStats(host);
+  // Allocated vCPUs are the closest cheap signal libvirt gives for CPU use.
+  const guests = await kvm.listHostGuests(host).catch(() => []);
+  const running = guests.filter((g) => g.status === "running");
+  return {
+    cpu: { total: st.cpus || 0, used: running.reduce((n, g) => n + (g.cpus || 0), 0), unit: "cores" },
+    memory: { total: st.memory.total || 0, used: st.memory.used || 0, unit: "bytes" },
+    storage: { total: st.storage.total || 0, used: st.storage.used || 0, unit: "bytes" },
+  };
+}
+
 export async function getNodeUsage() {
   const [status, storages] = await Promise.all([
     pve.getNodeStatus({}).catch(() => null),
@@ -88,8 +110,9 @@ function unitCountFor(request) {
 // how full the node becomes once this request's resources are added on top of
 // what's currently in use.
 export async function computeRequestImpact(request) {
-  const usage = await getNodeUsage();
   const p = request?.payload || {};
+  const kvmHost = kvmHostForRequest(p);
+  const usage = kvmHost ? await getKvmHostUsage(kvmHost) : await getNodeUsage();
   const count = unitCountFor(request);
 
   // For a resize the node already runs the guest, so the added footprint is the

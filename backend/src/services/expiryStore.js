@@ -19,7 +19,7 @@ export async function hydrateExpiry() {
 }
 
 function persistExpiry(vmid, record) {
-  const id = Number(vmid);
+  const id = String(vmid);
   fireAndForget(
     prisma.resourceExpiry.upsert({
       where: { vmid: id },
@@ -92,7 +92,7 @@ export function removeExpiry(vmid) {
   const key = String(vmid);
   if (expiry[key]) {
     delete expiry[key];
-    fireAndForget(prisma.resourceExpiry.delete({ where: { vmid: Number(vmid) } }), "expiry-delete");
+    fireAndForget(prisma.resourceExpiry.delete({ where: { vmid: String(vmid) } }), "expiry-delete");
   }
 }
 

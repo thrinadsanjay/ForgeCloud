@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
-import { testConnection as testProxmox } from "../services/proxmoxService.js";
+import { testConnection as testProxmox } from "../providers/proxmox/proxmoxService.js";
 import { testConnection as testK3s } from "../services/k3sService.js";
 import { testConnection as testDocker } from "../services/dockerService.js";
 import {
@@ -8,6 +8,8 @@ import {
   hostsVisibleTo,
   getDockerHostSecrets,
 } from "../services/dockerHostStore.js";
+import { enabledKvmHosts } from "../providers/kvm/kvmHostStore.js";
+import { testConnection as testKvm } from "../providers/kvm/kvmDriver.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -118,6 +120,30 @@ router.get("/infra/status/docker", async (req, res) => {
     message: anyOk
       ? (visibleOk ? "Docker host(s) reachable" : "Docker is reachable, but no host is available for your groups")
       : "Docker is down or unreachable",
+    hosts,
+  });
+});
+
+// KVM: healthy when any enabled host answers. Host names only, no addresses,
+// since every signed-in user can call this.
+router.get("/infra/status/kvm", async (_req, res) => {
+  const all = enabledKvmHosts();
+  if (!all.length) {
+    return res.json({ ok: false, configured: false, message: "No KVM hosts are configured", hosts: [] });
+  }
+  const hosts = await Promise.all(all.map(async (h) => {
+    try {
+      const d = await testKvm(h);
+      return { id: h.id, name: h.name, ok: true, detail: { libvirt: d.libvirt } };
+    } catch (e) {
+      return { id: h.id, name: h.name, ok: false, error: e.message };
+    }
+  }));
+  const anyOk = hosts.some((h) => h.ok);
+  res.json({
+    ok: anyOk,
+    configured: true,
+    message: anyOk ? "KVM host(s) reachable" : "KVM hosts are down or unreachable",
     hosts,
   });
 });

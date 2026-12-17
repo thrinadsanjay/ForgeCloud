@@ -1,4 +1,4 @@
-import * as pve from "./proxmoxService.js";
+import { pve, hypervisorFor, isKvmTemplateRef, isKvmRef, toResourceId, kvmVmTemplates } from "../providers/index.js";
 import { updateJob, peekJob, assertJobNotCancelled } from "./jobStore.js";
 import { getTemplateMappings } from "./mappingStore.js";
 import { setOwnerIp, removeOwner } from "./ownershipStore.js";
@@ -35,12 +35,13 @@ import { normalizeDiskMounts, toAnsibleDataMounts } from "./diskMounts.js";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function destroyOrphanGuest({ vmid, type = "vm" }) {
-  if (!Number.isFinite(Number(vmid))) return;
+  if (toResourceId(vmid) == null) return;
   try {
-    if (type === "container") await pve.deleteContainer({ vmid: Number(vmid) });
-    else await pve.deleteVm({ vmid: Number(vmid) });
-    removeOwner(Number(vmid));
-    removeExpiry(Number(vmid));
+    const id = toResourceId(vmid);
+    if (type === "container") await pve.deleteContainer({ vmid: id });
+    else await hypervisorFor(id).deleteVm({ vmid: id });
+    removeOwner(id);
+    removeExpiry(id);
   } catch (err) {
     console.warn(`[provision] orphan cleanup ${vmid} failed: ${err.message}`);
   }
@@ -69,6 +70,16 @@ async function runCommands(cmds, sshOpts, { osName, packageManager } = {}) {
 // look like "tpl-<vmid>"; anything else (e.g. stack member ids) falls back to
 // the static catalog.
 function resolveVmTemplate(templateId) {
+  if (isKvmTemplateRef(templateId)) {
+    const t = kvmVmTemplates().find((x) => x.id === templateId);
+    if (!t) return null;
+    return {
+      id: t.id,
+      vmid: t.id,
+      name: t.osName,
+      mapping: { osName: t.osName, credUser: t.defaultUser, port: 22, packageManager: t.packageManager },
+    };
+  }
   if (typeof templateId === "string" && /^tpl-\d+$/.test(templateId)) {
     const vmid = Number(templateId.slice(4));
     const m = getTemplateMappings()[String(vmid)];
@@ -81,7 +92,7 @@ function resolveVmTemplate(templateId) {
 async function discoverVmIp(vmid, { timeoutMs = 600000, intervalMs = 10000, onTick } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const ip = await pve.getGuestAgentIp({ vmid }).catch(() => null);
+    const ip = await hypervisorFor(vmid).getGuestAgentIp({ vmid }).catch(() => null);
     if (ip) return ip;
     if (onTick) onTick();
     await sleep(intervalMs);
@@ -148,9 +159,10 @@ export async function runVmJob(jobId, payload) {
     apps = [], resolvedApps: resolvedAppsPayload,
     customCompose = null,
   } = payload;
-  const resume = payload._resume && Number.isFinite(Number(payload._resume.vmid))
+  const hv = hypervisorFor(templateId);
+  const resume = payload._resume && toResourceId(payload._resume.vmid) != null
     ? {
-        vmid: Number(payload._resume.vmid),
+        vmid: toResourceId(payload._resume.vmid),
         fromStep: payload._resume.fromStep || "provision_vm",
         ip: payload._resume.ip || null,
         hostname: payload._resume.hostname || hostname,
@@ -233,20 +245,20 @@ export async function runVmJob(jobId, payload) {
     // --- Provision the VM (clone) ---
     if (shouldRun("provision_vm")) {
       tracker.start("provision_vm");
-      newVmid = await pve.getNextVmid();
+      newVmid = await hv.getNextVmid({ templateVmid: tpl.vmid });
       assertJobNotCancelled(jobId);
-      await pve.cloneVm({ templateVmid: tpl.vmid, newVmid, hostname });
+      await hv.cloneVm({ templateVmid: tpl.vmid, newVmid, hostname });
       assertJobNotCancelled(jobId);
       updateJob(jobId, {
         resources: [{ vmid: newVmid, hostname, type: "vm", ip: null, environment, sshReady: false }],
       });
-      tracker.done("provision_vm", { done: `Virtual machine #${newVmid} provisioned` });
+      tracker.done("provision_vm", { done: isKvmRef(newVmid) ? `Virtual machine ${hostname} defined on KVM` : `Virtual machine #${newVmid} provisioned` });
     }
 
     // --- Deploy the OS (disk copy finishes when the clone lock clears) ---
     if (shouldRun("deploy_os")) {
       tracker.start("deploy_os");
-      await pve.waitForUnlock({ vmid: newVmid, onTick: () => {} });
+      await hv.waitForUnlock({ vmid: newVmid, onTick: () => {} });
       await sleep(4000);
       assertJobNotCancelled(jobId);
       tracker.done("deploy_os", { done: `${tpl.name} image deployed` });
@@ -255,12 +267,12 @@ export async function runVmJob(jobId, payload) {
     // --- Allocate resources (CPU / RAM; OS disk size comes from the template) ---
     if (shouldRun("allocate_resources")) {
       tracker.start("allocate_resources");
-      await pve.editVm({ vmid: newVmid, cores: cpu, memory: Number(memoryGB) * 1024 });
-      const osDisk = await pve.getDiskSizeGB({ vmid: newVmid, disk: "scsi0" }).catch(() => null);
+      await hv.editVm({ vmid: newVmid, cores: cpu, memory: Number(memoryGB) * 1024 });
+      const osDisk = await hv.getDiskSizeGB({ vmid: newVmid, disk: "scsi0" }).catch(() => null);
       const extraDisk = Number(additionalDiskGB) || 0;
       let extraDiskMsg = "";
       if (extraDisk > 0) {
-        await pve.attachDisk({ vmid: newVmid, sizeGB: extraDisk });
+        await hv.attachDisk({ vmid: newVmid, sizeGB: extraDisk });
         extraDiskMsg = ` · +${extraDisk} GB data disk`;
       }
       const osDiskMsg = osDisk ? ` · ${osDisk} GB OS disk` : "";
@@ -279,10 +291,10 @@ export async function runVmJob(jobId, payload) {
     if (isIpamConfigured()) {
       console.info("[provision] IPAM is configured but static reservation is not implemented yet — using DHCP");
     }
-    await pve.setVmNetwork({ vmid: newVmid, iface: environment, useDhcp, staticIp });
+    await hv.setVmNetwork({ vmid: newVmid, iface: environment, useDhcp, staticIp });
 
     const snippetStore = process.env.SNIPPET_STORAGE || "local";
-    const snippetsOk = await pve.storageSupportsSnippets(snippetStore).catch(() => false);
+    const snippetsOk = await hv.storageSupportsSnippets(snippetStore).catch(() => false);
 
     // Always bootstrap the Ansible service account when Ansible is enabled.
     // Prefer a full #cloud-config snippet (reliable on RHEL); fall back to
@@ -306,10 +318,10 @@ export async function runVmJob(jobId, payload) {
             adminPublicKey: ansibleCfg.adminPubkey,
           });
           snippetName = snippetFilename(newVmid);
-          await pve.uploadSnippet({ filename: snippetName, content: userData });
-          await pve.setCicustom({ vmid: newVmid, file: snippetName });
+          await hv.uploadSnippet({ filename: snippetName, content: userData });
+          await hv.setCicustom({ vmid: newVmid, file: snippetName });
           // Native fields as backup (DHCP / ciuser) without wiping our snippet.
-          await pve.setAnsibleBootstrapCi({
+          await hv.setAnsibleBootstrapCi({
             vmid: newVmid,
             hostname,
             serviceUser: ansibleCfg.serviceUser,
@@ -318,7 +330,7 @@ export async function runVmJob(jobId, payload) {
             clearCicustom: false,
           });
         } else {
-          await pve.setAnsibleBootstrapCi({
+          await hv.setAnsibleBootstrapCi({
             vmid: newVmid,
             hostname,
             serviceUser: ansibleCfg.serviceUser,
@@ -344,7 +356,7 @@ export async function runVmJob(jobId, payload) {
     if (wantSnippet && snippetsOk) {
       let baseYaml = "";
       if (cloudInitFile) {
-        baseYaml = await pve.readSnippetContent({ filename: cloudInitFile }).catch(() => "");
+        baseYaml = await hv.readSnippetContent({ filename: cloudInitFile }).catch(() => "");
       }
       const userData = buildUserData({
         hostname,
@@ -355,8 +367,8 @@ export async function runVmJob(jobId, payload) {
         baseYaml,
       });
       try {
-        await pve.uploadSnippet({ filename: snippetName, content: userData });
-        await pve.setCicustom({ vmid: newVmid, file: snippetName });
+        await hv.uploadSnippet({ filename: snippetName, content: userData });
+        await hv.setCicustom({ vmid: newVmid, file: snippetName });
         cloudInitApplied = true;
       } catch (err) {
         console.warn(`[provision] cloud-init snippet skipped: ${err.userMessage || err.message}`);
@@ -371,7 +383,7 @@ export async function runVmJob(jobId, payload) {
 
     const owner = payload.requestedBy;
     const groups = owner ? groupsForUser(owner) : [];
-    await pve.setVmTags({ vmid: newVmid, tags: ownerTags({ username: owner, groups, environment }) });
+    await hv.setVmTags({ vmid: newVmid, tags: ownerTags({ username: owner, groups, environment }) });
     assertJobNotCancelled(jobId);
     tracker.done("assign_ip", {
       done: ansibleCiApplied
@@ -396,11 +408,11 @@ export async function runVmJob(jobId, payload) {
     if (shouldRun("power_on")) {
       tracker.start("power_on");
       assertJobNotCancelled(jobId);
-      const st = await pve.getVmStatus({ vmid: newVmid }).catch(() => null);
+      const st = await hv.getVmStatus({ vmid: newVmid }).catch(() => null);
       if (st?.status === "running") {
         tracker.done("power_on", { done: "Already powered on" });
       } else {
-        await pve.startVm({ vmid: newVmid });
+        await hv.startVm({ vmid: newVmid });
         tracker.done("power_on");
       }
     }
@@ -869,7 +881,7 @@ export async function runVmJob(jobId, payload) {
   } catch (err) {
     if (err.cancelled || peekJob(jobId)?.status === "cancelled") {
       // Cancel API destroys job.resources; clean up a guest that never got registered.
-      const listed = (peekJob(jobId)?.resources || []).some((r) => Number(r.vmid) === Number(newVmid));
+      const listed = (peekJob(jobId)?.resources || []).some((r) => String(r.vmid) === String(newVmid));
       if (newVmid && !listed) await destroyOrphanGuest({ vmid: newVmid, type: "vm" });
       return;
     }
@@ -885,7 +897,7 @@ export async function runVmJob(jobId, payload) {
     });
   } finally {
     if (snippetName) {
-      await pve.deleteSnippet({ filename: snippetName }).catch(() => {});
+      await hv.deleteSnippet({ filename: snippetName }).catch(() => {});
     }
   }
 }

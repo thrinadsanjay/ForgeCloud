@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 import { prisma, fireAndForget } from "../db/client.js";
 import { createJob, getJob } from "./jobStore.js";
 import { runVmJob, runContainerJob, runStackJob, runInternalJob } from "./provisioner.js";
-import * as pve from "./proxmoxService.js";
+import { hypervisorFor } from "../providers/index.js";
 import { notifyReviewers, notifyUser } from "./notificationStore.js";
 import { onRequestSubmitted, onProvisioningStarted, enrichRequest, onRequestApproved, onRequestRejected } from "./snowLifecycle.js";
 import { extendExpiry } from "./expiryStore.js";
@@ -310,7 +310,8 @@ async function applyRenewRequest(request) {
 async function applyResizeRequest(request) {
   const p = request.payload || {};
   try {
-    const edit = p.type === "container" ? pve.editContainer : pve.editVm;
+    const hv = hypervisorFor(p.vmid);
+    const edit = p.type === "container" ? hv.editContainer : hv.editVm;
     const specs = { vmid: p.vmid };
     if (p.cpu != null) specs.cores = Number(p.cpu);
     if (p.memoryGB != null) specs.memory = Number(p.memoryGB) * 1024;
@@ -352,7 +353,8 @@ export async function confirmResizeReboot({ id, actor }) {
   if (request.status !== "awaiting_reboot") return { request: syncRequestStatus(request) };
 
   const p = request.payload || {};
-  const reboot = p.type === "container" ? pve.rebootContainer : pve.rebootVm;
+  const hv = hypervisorFor(p.vmid);
+  const reboot = p.type === "container" ? hv.rebootContainer : hv.rebootVm;
   await reboot({ vmid: p.vmid });
 
   request.status = "completed";

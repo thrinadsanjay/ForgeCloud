@@ -16,7 +16,7 @@ export async function hydrateOwnership() {
 }
 
 function persistOwner(vmid, data) {
-  const id = Number(vmid);
+  const id = String(vmid);
   fireAndForget(
     prisma.resourceOwnership.upsert({
       where: { vmid: id },
@@ -65,14 +65,14 @@ export function removeOwner(vmid) {
   const key = String(vmid);
   if (owners[key]) {
     delete owners[key];
-    fireAndForget(prisma.resourceOwnership.delete({ where: { vmid: Number(vmid) } }), "ownership-delete");
+    fireAndForget(prisma.resourceOwnership.delete({ where: { vmid: String(vmid) } }), "ownership-delete");
   }
 }
 
 export function listOwned(username) {
   return Object.entries(owners)
     .filter(([, o]) => o.username === username)
-    .map(([vmid, o]) => ({ vmid: Number(vmid), ...o }));
+    .map(([vmid, o]) => ({ vmid: /^\d+$/.test(vmid) ? Number(vmid) : vmid, ...o }));
 }
 
 export function allOwners() {

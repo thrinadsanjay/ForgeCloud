@@ -1,5 +1,5 @@
 import { Router } from "express";
-import * as pve from "../services/proxmoxService.js";
+import * as pve from "../providers/proxmox/proxmoxService.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
 import { logAudit } from "../services/auditService.js";
 import { listContainerTemplates } from "../services/catalogService.js";

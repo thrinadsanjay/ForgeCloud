@@ -16,12 +16,14 @@ import auditRoutes from "./routes/audit.js";
 import mappingRoutes from "./routes/mappings.js";
 import k3sRoutes from "./routes/k3s.js";
 import dockerRoutes from "./routes/docker.js";
+import kvmRoutes from "./routes/kvm.js";
 import infraStatusRoutes from "./routes/infraStatus.js";
 import usageRoutes from "./routes/usage.js";
 import notificationRoutes from "./routes/notifications.js";
 import adminRoutes from "./routes/admin.js";
 import integrationRoutes from "./routes/integrations.js";
 import { attachTerminalWs } from "./routes/terminal.js";
+import { attachConsoleWs } from "./routes/consoleWs.js";
 import {
   attachDockerExecWs,
   attachDockerLogsWs,
@@ -51,6 +53,7 @@ app.use("/api", mappingRoutes);
 app.use("/api", settingsRoutes);
 app.use("/api", k3sRoutes);
 app.use("/api", dockerRoutes);
+app.use("/api", kvmRoutes);
 app.use("/api", usageRoutes);
 app.use("/api", notificationRoutes);
 app.use("/api", adminRoutes);
@@ -72,6 +75,7 @@ if (serveFrontend && fs.existsSync(distDir)) {
 
 const server = http.createServer(app);
 attachTerminalWs(server);
+attachConsoleWs(server);
 attachDockerExecWs(server);
 attachDockerLogsWs(server);
 attachK8sExecWs(server);

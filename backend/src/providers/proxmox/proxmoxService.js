@@ -1156,3 +1156,28 @@ export async function testConnection({ light = false } = {}) {
     guestCounts: { vms: vms.length, containers: containers.length, templates: templates.length },
   };
 }
+
+// --- Console (noVNC) -----------------------------------------------------------
+// vncproxy opens a one-off VNC endpoint on the node; Nexus Forge then connects to
+// vncwebsocket server-side (with its own credentials) and relays the bytes, so
+// browsers never talk to Proxmox directly. The returned ticket doubles as the
+// VNC password noVNC must send.
+export async function createVncProxy({ node, vmid, type = "vm" }) {
+  const n = requirePveNode(await resolvePveNode(node));
+  const kind = type === "container" ? "lxc" : "qemu";
+  const data = await pveRequest("post", `/nodes/${n}/${kind}/${Number(vmid)}/vncproxy`, { websocket: 1 });
+  return { node: n, kind, vmid: Number(vmid), port: Number(data.port), ticket: data.ticket };
+}
+
+export async function openVncWebSocket({ node, kind, vmid, port, ticket }) {
+  await ensureAuth();
+  const cfg = pveConfig();
+  const { default: WebSocket } = await import("ws");
+  const url = `wss://${cfg.host}:${cfg.port}/api2/json/nodes/${encodeURIComponent(node)}/${kind}/${Number(vmid)}`
+    + `/vncwebsocket?port=${Number(port)}&vncticket=${encodeURIComponent(ticket)}`;
+  return new WebSocket(url, {
+    headers: buildAuthHeaders("get", cfg),
+    rejectUnauthorized: cfg.verifySsl,
+    perMessageDeflate: false,
+  });
+}
