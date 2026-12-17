@@ -120,6 +120,47 @@ async function writeMeta(host, uuid, patch) {
   return next;
 }
 
+/** Rows of `virsh domblklist --details`: [{ type, device, target, source }]. */
+export function parseBlockList(text) {
+  const out = [];
+  for (const line of String(text || "").split("\n")) {
+    const cols = line.trim().split(/\s+/);
+    if (cols.length < 4 || cols[0] === "Type" || /^-+$/.test(cols[0])) continue;
+    const [type, device, target, ...rest] = cols;
+    out.push({ type, device, target, source: rest.join(" ") });
+  }
+  return out;
+}
+
+/** Names from `virsh checkpoint-list --name --topological` (parents first). */
+export function parseNameList(text) {
+  return String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+/**
+ * Remove a guest's backup checkpoints (the dirty bitmaps behind incremental
+ * backups). QEMU cannot revert an internal snapshot while a disk has bitmaps,
+ * and qemu-img will not resize such a disk. The next backup is then a full one.
+ * libvirt 10 deletes checkpoints of a shut-off guest only as metadata, so the
+ * bitmaps are then removed from the disks with qemu-img.
+ */
+async function dropCheckpoints(host, uuid) {
+  const { stdout, code } = await virsh(host, ["checkpoint-list", uuid, "--name", "--topological"], { check: false });
+  const names = code === 0 ? parseNameList(stdout) : [];
+  if (!names.length) return 0;
+  if ((await domState(host, uuid)) !== "stopped") {
+    for (const n of [...names].reverse()) await virsh(host, ["checkpoint-delete", uuid, n]);
+    return names.length;
+  }
+  const { stdout: blk } = await virsh(host, ["domblklist", uuid, "--details", "--inactive"]);
+  const files = parseBlockList(blk).filter((b) => b.type === "file" && b.device === "disk" && b.source !== "-");
+  for (const n of names) {
+    await virsh(host, ["checkpoint-delete", uuid, n, "--metadata"]);
+    for (const f of files) await exec(host, ["qemu-img", "bitmap", "--remove", f.source, n], { check: false });
+  }
+  return names.length;
+}
+
 async function domState(host, uuid) {
   const { stdout } = await virsh(host, ["domstate", uuid]);
   const s = stdout.trim().toLowerCase();
@@ -302,7 +343,14 @@ export async function editVm({ vmid, cores, memory, diskGB }) {
     if (want * 1024 ** 3 > cap) {
       try {
         if (stateName(stats["state.state"]) === "running") await virsh(host, ["blockresize", uuid, path, `${want}G`]);
-        else await virsh(host, ["vol-resize", path, `${want}G`]);
+        else {
+          await virsh(host, ["vol-resize", path, `${want}G`]).catch(async (err) => {
+            // qemu-img refuses to resize some disks with backup bitmaps.
+            if (!/bitmap/i.test(err.message)) throw err;
+            await dropCheckpoints(host, uuid);
+            await virsh(host, ["vol-resize", path, `${want}G`]);
+          });
+        }
       } catch (err) {
         // Disks created before compat 1.1 was pinned are qcow2 v2.
         if (/v2 image which has snapshots/i.test(err.message)) {
@@ -524,11 +572,18 @@ export async function resetVm({ vmid }) {
 export async function deleteVm({ vmid }) {
   const { host, uuid } = ctx(vmid);
   await virsh(host, ["destroy", uuid]).catch(ignore(/not running|not active/i));
-  const base = ["undefine", uuid, "--remove-all-storage", "--snapshots-metadata"];
-  await virsh(host, [...base, "--nvram"]).catch(async (err) => {
-    if (!/nvram/i.test(err.message)) throw err;
-    await virsh(host, base);
-  });
+  // Older libvirt lacks --checkpoints-metadata or --nvram: drop what it does not know.
+  let flags = ["--remove-all-storage", "--snapshots-metadata", "--checkpoints-metadata", "--nvram"];
+  for (;;) {
+    try {
+      await virsh(host, ["undefine", uuid, ...flags]);
+      return;
+    } catch (err) {
+      const unknown = flags.slice(2).find((f) => err.message.includes(f.slice(2)));
+      if (!unknown) throw err;
+      flags = flags.filter((f) => f !== unknown);
+    }
+  }
 }
 
 // --- guest agent --------------------------------------------------------------------
@@ -588,6 +643,11 @@ export async function createSnapshot({ vmid, snapname, description }) {
 
 export async function rollbackSnapshot({ vmid, snapname }) {
   const { host, uuid } = ctx(vmid);
+  // QEMU refuses to load an internal snapshot while the disk has backup bitmaps
+  // ("Device has active dirty bitmaps") and the guest is left shut off.
+  // Check the snapshot first, so a bad name does not cost the backup chain.
+  await virsh(host, ["snapshot-info", uuid, snapname]);
+  await dropCheckpoints(host, uuid);
   await virsh(host, ["snapshot-revert", uuid, snapname], { timeoutMs: 600_000 });
 }
 
@@ -707,6 +767,7 @@ export async function getContainerIp() { return null; }
 // --- internals shared with kvmBackup.js ---------------------------------------------------
 
 export {
+  dropCheckpoints,
   ctx as kvmContext,
   hostOrThrow as kvmHostOrThrow,
   readMeta,

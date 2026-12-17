@@ -6,7 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { getOwner, removeOwner, allOwners, setOwnerIp, setOwner } from "../services/ownershipStore.js";
 import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired, setDefaultExpiry } from "../services/expiryStore.js";
 import { listBackups as kvmListBackups, deleteBackup as kvmDeleteBackup, restoreBackup as kvmRestoreBackup, activity as kvmActivity, isBackupId } from "../providers/kvm/kvmBackup.js";
-import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, kvmBackupStatus } from "../services/kvmBackupScheduler.js";
+import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, kvmBackupStatus, checkFullEvery } from "../services/kvmBackupScheduler.js";
 import { serverTimeZone } from "../services/backupSchedule.js";
 import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
 import { parseKvmRef } from "../providers/refs.js";
@@ -458,6 +458,8 @@ function kvmBackupConfig(id) {
       schedule: job.schedule,
       mode: job.mode,
       keepLast: job.keepLast,
+      incremental: job.incremental,
+      fullEvery: job.fullEvery,
       nextRunAt: job.nextRunAt,
       lastRunAt: job.lastRunAt,
       lastStatus: job.lastStatus,
@@ -592,8 +594,10 @@ router.post("/resources/:type/:vmid/backup", async (req, res) => {
   if (providerName(numericVmid) === "kvm") {
     if (!kvmBackupTarget(numericVmid).length) return res.status(409).json({ error: "This KVM host has no backup directory. Set one under Admin → KVM hosts." });
     try {
-      const job = saveKvmBackupJob(numericVmid, { enabled, schedule, mode, keepLast, actor: req.user.username });
-      logAudit({ actor: req.user, action: `${type}.backup.configure`, target: resourceLabel(numericVmid), status: "success", detail: { schedule: job.schedule, mode, keepLast: job.keepLast, enabled: job.enabled } });
+      const job = saveKvmBackupJob(numericVmid, {
+        enabled, schedule, mode, keepLast, incremental: !!req.body?.incremental, fullEvery: req.body?.fullEvery, actor: req.user.username,
+      });
+      logAudit({ actor: req.user, action: `${type}.backup.configure`, target: resourceLabel(numericVmid), status: "success", detail: { schedule: job.schedule, mode, keepLast: job.keepLast, incremental: job.incremental, fullEvery: job.fullEvery, enabled: job.enabled } });
       return res.json({ ok: true, config: kvmBackupConfig(numericVmid) });
     } catch (err) {
       return res.status(err.status || 400).json({ error: err.message });
@@ -659,9 +663,13 @@ router.post("/resources/:type/:vmid/backup/run", async (req, res) => {
   const { storage, mode = "snapshot" } = req.body || {};
   if (providerName(numericVmid) === "kvm") {
     try {
+      // "Back up now" follows the saved schedule's retention and chain settings,
+      // unless the request says otherwise.
       const job = getKvmBackupJob(numericVmid);
-      startKvmBackup(numericVmid, { mode, keepLast: job?.keepLast || null, trigger: "manual", actor: req.user });
-      logAudit({ actor: req.user, action: `${type}.backup.run`, target: resourceLabel(numericVmid), status: "success", detail: { mode } });
+      const incremental = req.body?.incremental ?? job?.incremental ?? false;
+      const fullEvery = checkFullEvery(req.body?.fullEvery ?? job?.fullEvery);
+      startKvmBackup(numericVmid, { mode, keepLast: job?.keepLast || null, incremental: !!incremental, fullEvery, trigger: "manual", actor: req.user });
+      logAudit({ actor: req.user, action: `${type}.backup.run`, target: resourceLabel(numericVmid), status: "success", detail: { mode, incremental: !!incremental } });
       return res.status(202).json({ ok: true, queued: true });
     } catch (err) {
       return res.status(err.status || 502).json({ error: err.message });
