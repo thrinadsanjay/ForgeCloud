@@ -24,7 +24,8 @@ works, and the plan for the later phases.
 | Browser screen console (noVNC) | yes (new in Nexus Forge) | yes (VNC on the host's loopback, relayed through the SSH connection) |
 | SSH terminal, Ansible, app installs | yes | yes (same code: they talk to the guest, not the hypervisor) |
 | Ownership tags, expiry, quotas, approvals, chargeback | yes | yes (tags live in the domain's libvirt metadata) |
-| Scheduled backups | vzdump jobs | not yet (Phase 2): use snapshots |
+| Scheduled backups | vzdump jobs | full backups to the host's backup directory, daily/weekly, keep-last retention (Phase 2, see below) |
+| Restore | in Proxmox | over the same guest, or as a new guest (admins) |
 | LXC containers and stacks | yes | no |
 
 The UI marks KVM guests with a **KVM** badge and hides the actions a provider cannot do (each
@@ -63,6 +64,14 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
    accept it. **Check host** runs the pre-flight checklist (KVM acceleration, libvirt, qemu-img,
    a seed-ISO tool, pools, network). Under **Templates**, give each image a catalog name, the
    default login user and the package manager: it then appears on the Provision page.
+6. **Backups (optional).** Give the host a **Backup directory**, an absolute path on the host
+   such as `/var/lib/libvirt/backups`. Leave it empty to turn backups off for that host. QEMU writes
+   live backups into it itself, so the directory must be writable by the QEMU process: keep it
+   under `/var/lib/libvirt` (AppArmor and SELinux already allow that), or label another path
+   (`semanage fcontext -a -t virt_image_t '/srv/backups(/.*)?' && restorecon -R /srv/backups`).
+   For off-host copies, mount NFS there or sync it elsewhere. **Check host** reports whether the
+   directory is writable, its free space, and whether libvirt supports live backups
+   (`virsh backup-begin`, libvirt ≥ 7.2 with QEMU ≥ 4.2).
 
 ## How it works
 
@@ -87,6 +96,31 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   attached as a read-only virtio disk: the slim kernels in some minimal cloud images have no
   SATA driver.
 
+## Backups and restore (Phase 2, first part)
+
+* **Where.** One directory per backup under `<backupDir>/<guest uuid>/<UTC stamp>/`. It holds
+  one flattened qcow2 per disk (`vda.qcow2`, `vdb.qcow2`, …), the domain XML, and `backup.json`,
+  a manifest written last. A directory without a manifest is incomplete; incomplete backups
+  older than six hours are pruned. The seed disk is not backed up: it is rebuilt on restore.
+* **Modes**, the same choice as vzdump:
+  * *snapshot*: no downtime. A running guest is copied live with `virsh backup-begin`
+    (push mode); a stopped guest is copied with `qemu-img convert`.
+  * *suspend*: pause the guest, copy, resume.
+  * *stop*: shut the guest down cleanly, copy, start it again.
+* **Schedules.** The **Configure backup** dialog keeps one schedule per guest: daily `HH:MM`
+  or weekly `mon HH:MM`, in the Nexus Forge server's time zone (shown in the dialog), plus keep-last
+  N. Nexus Forge runs them itself; there is no cron on the host. A host runs one backup or
+  restore at a time and the others wait their turn. A schedule is disabled when its guest or
+  host is deleted. Failures notify the admins and the owner and are written to the audit log.
+  **Back up now** starts one at once.
+* **Restore over this guest.** For owners and admins. The guest must be stopped. The backup's
+  disks are copied into new volumes, the guest is switched to them, and the old disks and
+  all of the guest's snapshots are deleted.
+* **Restore as a new guest.** For admins only, because it creates a guest outside the request
+  and quota flow. The copy gets a new UUID, MAC address, hostname and cloud-init instance-id.
+  On first boot it also gets a fresh machine-id, so it gets its own DHCP lease. It keeps the
+  source's owner and expiry policy.
+
 ### Known limits of Phase 1
 
 * The template you pick decides the host; there is no automatic placement across KVM hosts yet.
@@ -99,10 +133,15 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
 ## Roadmap
 
 ### Phase 2: data protection
-* Scheduled KVM backups: `virsh backup-begin` (incremental, with checkpoints) or `qemu-img
-  convert` to a backup target (directory, NFS, S3-compatible), with retention.
-* Restore to the same or a new guest; file-level restore through a mounted backup.
-* One backup page for both providers (Proxmox vzdump jobs and KVM jobs).
+Done: full KVM backups (live, suspend or stop), schedules, keep-last retention, and restore over
+the guest or as a new guest (see "Backups and restore" above). Still to do:
+* Incremental backups with libvirt checkpoints (`backup-begin` with `<incremental>`), plus
+  periodic full backups to keep chains short.
+* Backup targets beyond a host directory: S3-compatible object storage, or a second host over SSH.
+  Retention by age (keep-daily/weekly/monthly) as well as keep-last.
+* File-level restore: mount a backup read-only with `qemu-nbd` or `guestmount` and browse it.
+* One backup page for both providers, with the Proxmox vzdump archives listed and restorable
+  from Nexus Forge too.
 
 ### Phase 3: mobility
 * Live and offline migration between KVM hosts (`virsh migrate --live --persistent
