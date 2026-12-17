@@ -1,0 +1,52 @@
+# Forge -- release compose file (images only, no source code).
+# Copy .env.example to .env, set the required values, then: docker compose up -d
+# Proxmox, ServiceNow, AI and SSO settings are easiest to set in the app (Settings page,
+# stored in PostgreSQL); any variable from .env.example in .env is also passed to Forge.
+name: forge
+
+services:
+  db:
+    image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+    container_name: forge-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: proxmox_ssp
+      POSTGRES_USER: ssp
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env (openssl rand -hex 24)}
+    volumes:
+      - forge-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ssp -d proxmox_ssp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  forge:
+    image: ghcr.io/thrinadsanjay/forgecloud-forge:sha-924e6ec@sha256:db7c0591e6bea4a10c2161d11baf6fe769fd410e9187d205a8b4c623f2c235dd
+    container_name: forge
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${FORGE_BIND:-127.0.0.1}:${FORGE_PORT:-4100}:4100"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "4100"
+      DATABASE_URL: postgresql://ssp:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/proxmox_ssp
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -hex 32)}
+      FORGE_ADMIN_PASSWORD: ${FORGE_ADMIN_PASSWORD:?set FORGE_ADMIN_PASSWORD in .env}
+      FORGE_PUBLIC_URL: ${FORGE_PUBLIC_URL:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:4100/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  forge-db: {}   # all Forge data: users, requests, settings, history
