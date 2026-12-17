@@ -602,6 +602,7 @@ export default function ComputeInventory() {
         <BackupModal
           resource={backupTarget}
           onClose={() => setBackupTarget(null)}
+          onChanged={() => setTimeout(load, 1200)}
         />
       )}
     </div>

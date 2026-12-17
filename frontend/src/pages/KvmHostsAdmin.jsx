@@ -31,6 +31,7 @@ const emptyForm = () => ({
   storagePool: "default",
   templatePool: "default",
   network: "default",
+  backupDir: "",
   enabled: true,
 });
 
@@ -179,6 +180,7 @@ export default function KvmHostsAdmin({ embedded = false }) {
       storagePool: h.storagePool || "default",
       templatePool: h.templatePool || "default",
       network: h.network || "default",
+      backupDir: h.backupDir || "",
       enabled: h.enabled !== false,
     });
     setEditing(h);
@@ -316,6 +318,7 @@ export default function KvmHostsAdmin({ embedded = false }) {
                     <td className="mono" style={{ fontSize: 12 }}>
                       {h.storagePool} · {h.network}
                       {h.templatePool !== h.storagePool && <div className="muted">templates: {h.templatePool}</div>}
+                      <div className="muted">backups: {h.backupDir || "off"}</div>
                     </td>
                     <td>
                       {h.hostKeySha256
@@ -419,6 +422,14 @@ export default function KvmHostsAdmin({ embedded = false }) {
                 <div className="field">
                   <label>libvirt URI</label>
                   <input className="control-input mono" value={form.libvirtUri} onChange={upd("libvirtUri")} />
+                </div>
+              </div>
+              <div className="field">
+                <label>Backup directory</label>
+                <input className="control-input mono" value={form.backupDir} onChange={upd("backupDir")} placeholder="/var/lib/libvirt/backups (empty = backups off)" />
+                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  Absolute path on the host where full guest backups are written. Keep it under /var/lib/libvirt so
+                  AppArmor/SELinux let QEMU write there, or label it for libvirt. Leave empty to turn backups off.
                 </div>
               </div>
               <Toggle variant="ok" checked={form.enabled} onChange={(v) => setForm((f) => ({ ...f, enabled: v }))} label="Enabled" description="Disabled hosts and their templates are hidden from users." />

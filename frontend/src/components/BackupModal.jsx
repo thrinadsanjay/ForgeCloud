@@ -1,7 +1,33 @@
-import { useEffect, useState } from "react";
-import { getBackupConfig, saveBackupConfig, deleteBackupConfig, runBackupNow } from "../api/client.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getBackupConfig, saveBackupConfig, deleteBackupConfig, runBackupNow,
+  listBackupSets, deleteBackupSet, restoreBackupSet,
+} from "../api/client.js";
 import { useDialog } from "./DialogProvider.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
 import Toggle from "./Toggle.jsx";
+
+const errMsg = (e) => e.response?.data?.error || e.message;
+
+function fmtSize(b) {
+  if (b == null) return "—";
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  let v = b;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i += 1; }
+  return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+// Backup ids are UTC stamps (20261217T190015Z): show them in the browser's time.
+function fmtStamp(id) {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(id || "");
+  if (!m) return id;
+  return new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]))
+    .toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+
+const STATE_BADGE = { complete: "badge-running", running: "badge-warn", incomplete: "badge-neutral" };
 
 const DAYS = [
   { id: "mon", label: "Monday" }, { id: "tue", label: "Tuesday" }, { id: "wed", label: "Wednesday" },
@@ -24,9 +50,10 @@ function parseSchedule(schedule) {
   return null;
 }
 
-export default function BackupModal({ resource, onClose }) {
+export default function BackupModal({ resource, onClose, onChanged }) {
   const { type, vmid, name } = resource;
   const { confirm } = useDialog();
+  const { isAdmin } = useAuth();
 
   const [storages, setStorages] = useState([]);
   const [form, setForm] = useState({
@@ -37,12 +64,29 @@ export default function BackupModal({ resource, onClose }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // KVM only: Nexus Forge runs these backups itself, so it can show status and the backup sets.
+  const [kvm, setKvm] = useState(null); // { timeZone, nextRunAt, lastRun, running }
+  const [sets, setSets] = useState(null);
+  const [restore, setRestore] = useState(null); // { id, target, hostname, start }
+  const isKvm = !!kvm;
+
+  const loadSets = useCallback(() => listBackupSets(type, vmid)
+    .then((r) => {
+      setSets(r.backups || []);
+      setKvm((k) => (k ? { ...k, running: r.running, lastRun: r.lastRun } : k));
+      return r;
+    })
+    .catch((e) => setError(errMsg(e))), [type, vmid]);
 
   useEffect(() => {
     setLoading(true);
     getBackupConfig(type, vmid)
-      .then(({ config, storages: st }) => {
+      .then(({ config, storages: st, provider, timeZone, running, lastRun }) => {
         setStorages(st || []);
+        if (provider === "kvm") {
+          setKvm({ timeZone, running, lastRun, nextRunAt: config?.nextRunAt || null, config });
+          if (st?.length) loadSets();
+        }
         const firstStorage = st?.[0]?.storage || "";
         if (config) {
           const parsed = parseSchedule(config.schedule);
@@ -62,7 +106,16 @@ export default function BackupModal({ resource, onClose }) {
       })
       .catch((e) => setError(e.response?.data?.error || e.message))
       .finally(() => setLoading(false));
-  }, [type, vmid]);
+  }, [type, vmid, loadSets]);
+
+  // While a backup or restore of this guest runs, refresh the list every few seconds.
+  const running = kvm?.running;
+  const pollRef = useRef(null);
+  useEffect(() => {
+    if (!running) return undefined;
+    pollRef.current = setInterval(loadSets, 4000);
+    return () => clearInterval(pollRef.current);
+  }, [running, loadSets]);
 
   const upd = (k) => (e) => {
     const v = e.target.type === "number" ? Number(e.target.value) : e.target.value;
@@ -72,13 +125,14 @@ export default function BackupModal({ resource, onClose }) {
   const save = async () => {
     setBusy("save"); setError(""); setNotice("");
     try {
-      await saveBackupConfig(type, vmid, {
+      const r = await saveBackupConfig(type, vmid, {
         enabled: form.enabled,
         storage: form.storage,
         schedule: buildSchedule(form),
         mode: form.mode,
         keepLast: Number(form.keepLast),
       });
+      if (isKvm) setKvm((k) => ({ ...k, nextRunAt: r.config?.nextRunAt || null, config: r.config }));
       setNotice("Backup schedule saved.");
     } catch (e) {
       setError(e.response?.data?.error || e.message);
@@ -92,7 +146,8 @@ export default function BackupModal({ resource, onClose }) {
     setBusy("remove"); setError(""); setNotice("");
     try {
       await deleteBackupConfig(type, vmid);
-      setNotice("Backup schedule removed.");
+      if (isKvm) setKvm((k) => ({ ...k, nextRunAt: null, config: null }));
+      setNotice(isKvm ? "Backup schedule removed. Existing backups are kept." : "Backup schedule removed.");
     } catch (e) {
       setError(e.response?.data?.error || e.message);
     } finally {
@@ -104,8 +159,13 @@ export default function BackupModal({ resource, onClose }) {
     if (!form.storage) { setError("Pick a storage first."); return; }
     setBusy("run"); setError(""); setNotice("");
     try {
-      await runBackupNow(type, vmid, { storage: form.storage, mode: form.mode });
-      setNotice("Backup started — it runs in the background on Proxmox.");
+      await runBackupNow(type, vmid, { storage: form.storage, mode: form.mode, keepLast: Number(form.keepLast) });
+      if (isKvm) {
+        setNotice("Backup started. It runs in the background; the list below updates when it's done.");
+        setKvm((k) => ({ ...k, running: { kind: "backup", state: "queued" } }));
+      } else {
+        setNotice("Backup started — it runs in the background on Proxmox.");
+      }
     } catch (e) {
       setError(e.response?.data?.error || e.message);
     } finally {
@@ -113,11 +173,56 @@ export default function BackupModal({ resource, onClose }) {
     }
   };
 
+  const removeSet = async (id) => {
+    if (!(await confirm({ title: "Delete backup", message: `Delete the backup from ${fmtStamp(id)}? This can't be undone.`, confirmLabel: "Delete", tone: "danger" }))) return;
+    setBusy(`del:${id}`); setError(""); setNotice("");
+    try {
+      await deleteBackupSet(type, vmid, id);
+      setNotice("Backup deleted.");
+      await loadSets();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const doRestore = async () => {
+    const r = restore;
+    if (r.target === "replace" && !(await confirm({
+      title: "Restore over this guest",
+      message: `Replace the disks of ${name} with the backup from ${fmtStamp(r.id)}? Its current disks and all its snapshots are deleted. The guest must be stopped.`,
+      confirmLabel: "Replace disks",
+      tone: "danger",
+    }))) return;
+    setBusy("restore"); setError(""); setNotice("");
+    try {
+      const body = { target: r.target, start: r.start };
+      if (r.target === "new" && r.hostname.trim()) body.hostname = r.hostname.trim();
+      const res = await restoreBackupSet(type, vmid, r.id, body);
+      setRestore(null);
+      setNotice(r.target === "new"
+        ? `Restored as a new guest${res.name ? ` (${res.name})` : ""}. It appears in the list with the same owner.`
+        : `${name} now runs from the backup of ${fmtStamp(r.id)}.`);
+      onChanged?.();
+      await loadSets();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const working = !!busy;
+  const noStorageMessage = isKvm
+    ? (isAdmin
+      ? "This KVM host has no backup directory. Set one under Admin → KVM hosts to turn on backups."
+      : "Backups aren't turned on for this KVM host. Ask an admin to set a backup directory.")
+    : "No backup-capable storage found on the node. Add one in Proxmox first.";
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-card ch-modal" onClick={(e) => e.stopPropagation()}>
+      <div className={`modal-card ch-modal${isKvm ? " backup-modal-kvm" : ""}`} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>Configure backup — <span className="mono">{name}</span></h3>
           <button className="ds-close" onClick={onClose} aria-label="Close">×</button>
@@ -130,7 +235,7 @@ export default function BackupModal({ resource, onClose }) {
           {loading ? (
             <div className="empty">Loading…</div>
           ) : storages.length === 0 ? (
-            <div className="empty">No backup-capable storage found on the node. Add one in Proxmox first.</div>
+            <div className="empty">{noStorageMessage}</div>
           ) : (
             <form className="ch-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
               <div className="set-row set-row-toggle" style={{ margin: "0 0 14px" }}>
@@ -144,12 +249,19 @@ export default function BackupModal({ resource, onClose }) {
                 />
               </div>
 
-              <div className="field">
-                <label>Storage</label>
-                <select className="ch-input" value={form.storage} onChange={upd("storage")}>
-                  {storages.map((s) => <option key={s.storage} value={s.storage}>{s.storage}</option>)}
-                </select>
-              </div>
+              {isKvm ? (
+                <div className="field">
+                  <label>Backup directory</label>
+                  <div className="mono muted" style={{ fontSize: 12.5 }}>{storages[0]?.path}</div>
+                </div>
+              ) : (
+                <div className="field">
+                  <label>Storage</label>
+                  <select className="ch-input" value={form.storage} onChange={upd("storage")}>
+                    {storages.map((s) => <option key={s.storage} value={s.storage}>{s.storage}</option>)}
+                  </select>
+                </div>
+              )}
 
               <div className="provision-field-grid">
                 <div className="field">
@@ -160,7 +272,7 @@ export default function BackupModal({ resource, onClose }) {
                   </select>
                 </div>
                 <div className="field">
-                  <label>Time</label>
+                  <label>Time{isKvm && kvm.timeZone ? <span className="muted"> ({kvm.timeZone})</span> : null}</label>
                   <input className="ch-input" type="time" value={form.time} onChange={upd("time")} />
                 </div>
               </div>
@@ -189,6 +301,27 @@ export default function BackupModal({ resource, onClose }) {
                 </div>
               </div>
 
+              {isKvm && (
+                <div className="muted" style={{ fontSize: 12, margin: "0 0 12px", lineHeight: 1.6 }} data-testid="backup-status">
+                  {kvm.running
+                    ? <div><span className="badge badge-warn">{kvm.running.kind === "restore" ? "Restoring" : "Backing up"}</span> {kvm.running.state || "running"}…</div>
+                    : null}
+                  {kvm.config?.enabled && kvm.nextRunAt && <div>Next run: {fmtTime(kvm.nextRunAt)}</div>}
+                  {(kvm.lastRun || kvm.config?.lastRunAt) && (() => {
+                    const lr = kvm.lastRun || { at: kvm.config.lastRunAt, status: kvm.config.lastStatus, error: kvm.config.lastError };
+                    return (
+                      <div>
+                        Last run: {fmtTime(lr.at)} —{" "}
+                        {lr.status === "ok"
+                          ? <span className="badge badge-running">OK</span>
+                          : <span className="badge badge-danger" title={lr.error}>Failed</span>}
+                        {lr.status !== "ok" && lr.error && <div className="mono" style={{ fontSize: 11.5 }}>{lr.error}</div>}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
               {rawSchedule && (
                 <p className="muted" style={{ marginTop: 0, marginBottom: 12, fontSize: 12 }}>
                   Current schedule <span className="mono">{rawSchedule}</span> — saving will replace it with your selection above.
@@ -196,7 +329,7 @@ export default function BackupModal({ resource, onClose }) {
               )}
 
               <div className="modal-actions" style={{ justifyContent: "space-between" }}>
-                <button type="button" className="btn btn-ghost btn-sm" disabled={working} onClick={runNow}>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={working || !!kvm?.running} onClick={runNow}>
                   {busy === "run" ? "Starting…" : "Back up now"}
                 </button>
                 <div style={{ display: "flex", gap: 10 }}>
@@ -209,6 +342,97 @@ export default function BackupModal({ resource, onClose }) {
                 </div>
               </div>
             </form>
+          )}
+
+          {isKvm && storages.length > 0 && (
+            <div className="backup-sets" style={{ marginTop: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <h4 style={{ margin: 0 }}>Backups</h4>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={loadSets} disabled={working}>Refresh</button>
+              </div>
+              {sets == null ? (
+                <div className="empty">Loading…</div>
+              ) : sets.length === 0 ? (
+                <div className="empty">No backups yet. Use "Back up now" or save a schedule.</div>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                <table className="table table-dense backup-sets-table">
+                  <thead>
+                    <tr><th>Taken</th><th>Mode</th><th>Size</th><th>State</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {sets.map((b) => (
+                      <tr key={b.id} data-testid={`backup-${b.id}`}>
+                        <td title={b.id} style={{ whiteSpace: "nowrap" }}>{fmtStamp(b.id)}</td>
+                        <td>{b.mode || "—"}</td>
+                        <td style={{ whiteSpace: "nowrap" }}>{fmtSize(b.sizeBytes)}</td>
+                        <td><span className={`badge ${STATE_BADGE[b.state] || "badge-neutral"}`}>{b.state}</span></td>
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap", paddingLeft: 0 }}>
+                          {b.state === "complete" && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={working || !!kvm.running}
+                              onClick={() => setRestore({ id: b.id, target: isAdmin ? "new" : "replace", hostname: "", start: true })}
+                            >
+                              Restore…
+                            </button>
+                          )}
+                          {b.state !== "running" && (
+                            <button type="button" className="btn btn-ghost btn-sm" disabled={working || !!kvm.running} onClick={() => removeSet(b.id)}>
+                              {busy === `del:${b.id}` ? "Deleting…" : "Delete"}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+              )}
+
+              {restore && (
+                <div className="restore-panel" style={{ marginTop: 12, padding: 12, border: "1px solid var(--line)", borderRadius: 8 }}>
+                  <strong>Restore the backup from {fmtStamp(restore.id)}</strong>
+                  <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                    {isAdmin && (
+                      <label style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                        <input type="radio" name="restore-target" checked={restore.target === "new"} onChange={() => setRestore((r) => ({ ...r, target: "new" }))} />
+                        <span>
+                          As a new guest
+                          <div className="muted" style={{ fontSize: 12 }}>A copy with its own disks, MAC, machine-id and hostname. Same owner and expiry policy as {name}.</div>
+                        </span>
+                      </label>
+                    )}
+                    <label style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                      <input type="radio" name="restore-target" checked={restore.target === "replace"} onChange={() => setRestore((r) => ({ ...r, target: "replace" }))} />
+                      <span>
+                        Over this guest
+                        <div className="muted" style={{ fontSize: 12 }}>Stop {name} first. Its current disks and all its snapshots are deleted.</div>
+                      </span>
+                    </label>
+                    {restore.target === "new" && (
+                      <div className="field" style={{ margin: 0 }}>
+                        <label>Hostname (optional)</label>
+                        <input
+                          className="ch-input mono"
+                          value={restore.hostname}
+                          placeholder={`${name}-restore`}
+                          onChange={(e) => setRestore((r) => ({ ...r, hostname: e.target.value }))}
+                        />
+                      </div>
+                    )}
+                    <Toggle variant="ok" checked={restore.start} onChange={(v) => setRestore((r) => ({ ...r, start: v }))} label="Start the guest after restoring" />
+                  </div>
+                  <div className="modal-actions" style={{ justifyContent: "flex-end", marginTop: 10 }}>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy === "restore"} onClick={() => setRestore(null)}>Cancel</button>
+                    <button type="button" className={`btn btn-sm ${restore.target === "replace" ? "btn-danger" : "btn-primary"}`} disabled={working} onClick={doRestore}>
+                      {busy === "restore" ? "Restoring…" : "Restore"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
