@@ -164,7 +164,7 @@ export function attachTerminalWs(httpServer) {
         });
 
         ssh.on("error", (err) => {
-          console.warn(`[terminal] SSH to ${ip} (VMID ${vmid}) failed: ${err.message}`);
+          console.warn(`[terminal] SSH to ${ip} (${resourceLabel(vmid)}) failed: ${err.message}`);
           fail(`SSH error: ${err.message}`);
         });
 

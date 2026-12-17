@@ -43,11 +43,28 @@ export function minimalUserData({ hostname }) {
   ].join("\n");
 }
 
-/** Make sure the guest agent is installed: Nexus Forge finds the guest's IP through it. */
+const AGENT_RUNCMD = [
+  "  - [sh, -c, 'command -v qemu-ga >/dev/null || (apt-get update -qq && apt-get install -y -qq qemu-guest-agent) || dnf -y -q install qemu-guest-agent || yum -y -q install qemu-guest-agent || zypper -n -q install qemu-guest-agent || true']",
+  "  - [sh, -c, 'systemctl enable --now qemu-guest-agent || true']",
+];
+
+/**
+ * Make sure the guest agent gets installed: Nexus Forge prefers it for IP
+ * discovery (the DHCP lease covers the gap on libvirt NAT networks). It goes
+ * in runcmd, which runs after sshd is up: in bootcmd a slow mirror would hold
+ * back SSH. Merges into an existing top-level `runcmd:` block list rather
+ * than adding a second key (YAML keeps only one of them).
+ */
 export function ensureGuestAgent(userData) {
   const text = String(userData || "");
   if (!text.startsWith("#cloud-config") || /qemu-guest-agent/.test(text)) return text;
-  return `${text.replace(/\s*$/, "")}\n# added by Nexus Forge (KVM): IP discovery uses the guest agent\nbootcmd:\n  - [sh, -c, 'command -v qemu-ga >/dev/null || (apt-get update -qq && apt-get install -y -qq qemu-guest-agent) || dnf -y -q install qemu-guest-agent || yum -y -q install qemu-guest-agent || true']\n  - [sh, -c, 'systemctl enable --now qemu-guest-agent || true']\n`;
+  const block = /^runcmd:[ \t]*\r?$/m.exec(text);
+  if (block) {
+    const at = block.index + block[0].length;
+    return `${text.slice(0, at)}\n${AGENT_RUNCMD.join("\n")}${text.slice(at)}`;
+  }
+  if (/^runcmd:/m.test(text)) return text; // flow-style list: leave the admin's file alone
+  return `${text.replace(/\s*$/, "")}\n# added by Nexus Forge (KVM): IP discovery uses the guest agent\nruncmd:\n${AGENT_RUNCMD.join("\n")}\n`;
 }
 
 const LOCAL_TOOLS = [

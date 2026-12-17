@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { exec } from "./sshExec.js";
 import { getKvmHost, enabledKvmHosts } from "./kvmHostStore.js";
-import { buildDomainXml, metadataXml, parseMetadata, META_NS, META_KEY } from "./domainXml.js";
+import { buildDomainXml, buildVolumeXml, metadataXml, parseMetadata, META_NS, META_KEY } from "./domainXml.js";
 import { uploadSeed, metaData, minimalUserData, ensureGuestAgent } from "./seedIso.js";
 import { kvmRef, parseKvmRef, parseKvmTemplateRef } from "../refs.js";
 import { buildBootstrapUserData } from "../../services/cloudInitService.js";
@@ -49,6 +49,10 @@ export function virsh(host, args, opts) {
 
 // --- state & metadata ---------------------------------------------------------
 
+// Disk target of the cloud-init seed; "sda" is where early builds put it.
+const SEED_TARGET = "vdz";
+const SEED_TARGETS = new Set([SEED_TARGET, "sda"]);
+
 // libvirt virDomainState: 1 running, 2 blocked, 3 paused, 4 shutting down,
 // 5 shut off, 6 crashed, 7 pmsuspended.
 export function stateName(code) {
@@ -76,7 +80,7 @@ function guestFromStats(hostId, uuid, parsed, meta) {
   let maxdisk = 0;
   for (let i = 0; i < blockCount; i += 1) {
     const name = s[`block.${i}.name`] || "";
-    if (/^(vd|sd|hd)[a-z]+$/.test(name) && name !== "sda") maxdisk += Number(s[`block.${i}.capacity`] || 0);
+    if (/^(vd|sd|hd)[a-z]+$/.test(name) && !SEED_TARGETS.has(name)) maxdisk += Number(s[`block.${i}.capacity`] || 0);
   }
   return {
     vmid: kvmRef(hostId, uuid),
@@ -215,10 +219,9 @@ export async function cloneVm({ templateVmid, newVmid, hostname }) {
   if (taken.code === 0) name = `${name}-${uuid.slice(0, 6)}`;
 
   const volume = `${name}-${uuid.slice(0, 8)}.qcow2`;
-  await virsh(host, [
-    "vol-create-as", host.storagePool, volume, String(size),
-    "--format", "qcow2", "--backing-vol", basePath, "--backing-vol-format", format,
-  ]);
+  await virsh(host, ["vol-create", host.storagePool, "/dev/stdin"], {
+    input: buildVolumeXml({ name: volume, capacityBytes: size, backingPath: basePath, backingFormat: format }),
+  });
   const { stdout: diskPathOut } = await virsh(host, ["vol-path", "--pool", host.storagePool, volume]);
 
   const { code: hasKvm } = await exec(host, ["test", "-e", "/dev/kvm"], { check: false });
@@ -249,11 +252,21 @@ export async function waitForUnlock() {
 
 // --- sizing ---------------------------------------------------------------------
 
+/** The OS disk (vda) in domstats output: index, capacity and path. */
+export function osDisk(stats) {
+  const count = Number(stats["block.count"] || 0);
+  let idx = 0;
+  for (let i = 0; i < count; i += 1) {
+    if (stats[`block.${i}.name`] === "vda") { idx = i; break; }
+  }
+  return { capacity: Number(stats[`block.${idx}.capacity`] || 0), path: stats[`block.${idx}.path`] || null };
+}
+
 export async function getDiskSizeGB({ vmid }) {
   const { host, uuid } = ctx(vmid);
   const { stats } = await domStats(host, uuid);
-  const cap = Number(stats["block.0.capacity"] || 0);
-  return cap ? Math.round(cap / 1024 ** 3) : null;
+  const { capacity } = osDisk(stats);
+  return capacity ? Math.round(capacity / 1024 ** 3) : null;
 }
 
 export async function editVm({ vmid, cores, memory, diskGB }) {
@@ -277,13 +290,21 @@ export async function editVm({ vmid, cores, memory, diskGB }) {
   }
   if (diskGB != null) {
     const want = Math.floor(Number(diskGB));
-    const cap = Number(stats["block.0.capacity"] || 0);
-    const path = stats["block.0.path"];
+    const { capacity: cap, path } = osDisk(stats);
     if (!path) throw new Error("Could not find the guest's OS disk");
     if (want * 1024 ** 3 < cap) throw new Error("Disks can only grow");
     if (want * 1024 ** 3 > cap) {
-      if (stateName(stats["state.state"]) === "running") await virsh(host, ["blockresize", uuid, path, `${want}G`]);
-      else await virsh(host, ["vol-resize", path, `${want}G`]);
+      try {
+        if (stateName(stats["state.state"]) === "running") await virsh(host, ["blockresize", uuid, path, `${want}G`]);
+        else await virsh(host, ["vol-resize", path, `${want}G`]);
+      } catch (err) {
+        // Disks created before compat 1.1 was pinned are qcow2 v2.
+        if (/v2 image which has snapshots/i.test(err.message)) {
+          err.userMessage = "This guest's disk cannot grow while it has snapshots. Delete its snapshots, then resize.";
+          err.message = err.userMessage;
+        }
+        throw err;
+      }
     }
   }
 }
@@ -302,7 +323,9 @@ export async function attachDisk({ vmid, sizeGB }) {
   const target = ["vdb", "vdc", "vdd", "vde", "vdf", "vdg", "vdh"].find((t) => !used.has(t));
   if (!target) throw new Error("No free virtio disk slot");
   const volume = `${parsed.name}-${uuid.slice(0, 8)}-${target}.qcow2`;
-  await virsh(host, ["vol-create-as", host.storagePool, volume, `${Math.floor(Number(sizeGB))}G`, "--format", "qcow2"]);
+  await virsh(host, ["vol-create", host.storagePool, "/dev/stdin"], {
+    input: buildVolumeXml({ name: volume, capacityBytes: Math.floor(Number(sizeGB)) * 1024 ** 3 }),
+  });
   const { stdout: p } = await virsh(host, ["vol-path", "--pool", host.storagePool, volume]);
   const running = stateName(parsed.stats["state.state"]) === "running";
   await virsh(host, [
@@ -351,9 +374,12 @@ async function attachSeed(host, uuid, userData) {
     virsh,
   });
   if (!meta.seed) {
+    // A read-only virtio disk, not a SATA cdrom: the slim "-kvm" kernels in
+    // Ubuntu's minimal cloud images have no AHCI driver, so cloud-init would
+    // never see a SATA seed. Every cloud image has virtio-blk.
     await virsh(host, [
-      "attach-disk", uuid, seedPath, "sda",
-      "--type", "cdrom", "--mode", "readonly", "--targetbus", "sata", "--config",
+      "attach-disk", uuid, seedPath, SEED_TARGET,
+      "--driver", "qemu", "--subdriver", "raw", "--targetbus", "virtio", "--mode", "readonly", "--config",
     ]);
   }
   await writeMeta(host, uuid, { seed: volume });
@@ -447,9 +473,41 @@ export async function shutdownVm({ vmid }) {
   await virsh(host, ["shutdown", uuid]).catch(ignore(/not running|not active/i));
 }
 
-export async function rebootVm({ vmid }) {
+/** vCPU and memory sizing from domain XML: what a reboot must apply. */
+export function sizingOf(xml) {
+  const pick = (re) => re.exec(String(xml || ""))?.[0]?.replace(/\s+/g, " ") || "";
+  return [pick(/<vcpu\b[^>]*>[^<]*<\/vcpu>/), pick(/<memory\b[^>]*>[^<]*<\/memory>/), pick(/<currentMemory\b[^>]*>[^<]*<\/currentMemory>/)].join("|");
+}
+
+async function waitForState(host, uuid, want, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if ((await domState(host, uuid)) === want) return true;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return false;
+}
+
+/**
+ * Like Proxmox's reboot: when CPU or memory changes are waiting in the saved
+ * definition, shut down and start again so they apply (a libvirt reboot keeps
+ * the running QEMU process). Otherwise a normal guest reboot.
+ */
+export async function rebootVm({ vmid, timeoutMs = 300_000 }) {
   const { host, uuid } = ctx(vmid);
-  await virsh(host, ["reboot", uuid]);
+  const [{ stdout: live }, { stdout: saved }] = await Promise.all([
+    virsh(host, ["dumpxml", uuid]),
+    virsh(host, ["dumpxml", "--inactive", uuid]),
+  ]);
+  if (sizingOf(live) === sizingOf(saved)) {
+    await virsh(host, ["reboot", uuid]);
+    return;
+  }
+  await virsh(host, ["shutdown", uuid]).catch(ignore(/not running|not active/i));
+  if (!(await waitForState(host, uuid, "stopped", timeoutMs))) {
+    throw Object.assign(new Error("The guest did not shut down in time, so its new size was not applied. Stop it, then start it."), { status: 504 });
+  }
+  await virsh(host, ["start", uuid]);
 }
 
 export async function resetVm({ vmid }) {

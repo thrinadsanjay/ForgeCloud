@@ -79,8 +79,9 @@ model DeploymentJob {
   @@index([status])
 }
 
+/// vmid holds a Proxmox VMID ("123") or a provider ref ("kvm:<hostId>:<domainUuid>").
 model ResourceOwnership {
-  vmid      Int      @id
+  vmid      String   @id
   username  String?
   hostname  String?
   ip        String?
@@ -88,7 +89,7 @@ model ResourceOwnership {
 }
 
 model ResourceExpiry {
-  vmid      Int      @id
+  vmid      String   @id
   expiresAt DateTime
   setBy     String
   ttlDays   Int

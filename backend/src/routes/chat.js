@@ -16,7 +16,7 @@ import {
   formatHostname,
 } from "../services/catalogService.js";
 import { logAudit } from "../services/auditService.js";
-import { pve, hypervisorFor, listAllGuests } from "../providers/index.js";
+import { pve, hypervisorFor, listAllGuests, resourceLabel } from "../providers/index.js";
 import { removeOwner, getOwner } from "../services/ownershipStore.js";
 import { submitProvisionRequest } from "../services/requestStore.js";
 import { canSeeTags } from "../services/visibility.js";
@@ -1207,7 +1207,7 @@ async function handleChatPost(req, res) {
         logAudit({
           actor: req.user,
           action: `${target.type}.${action}`,
-          target: `${target.name || "resource"} (VMID ${target.vmid})`,
+          target: `${target.name || "resource"} (${resourceLabel(target.vmid)})`,
           status: "failure",
           detail: { via: "chat", error: err.message },
         });
@@ -1224,7 +1224,7 @@ async function handleChatPost(req, res) {
       logAudit({
         actor: req.user,
         action: `${target.type}.${action}`,
-        target: `${target.name || "resource"} (VMID ${target.vmid})`,
+        target: `${target.name || "resource"} (${resourceLabel(target.vmid)})`,
         status: "success",
         detail: { via: "chat" },
       });

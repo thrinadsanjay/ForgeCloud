@@ -448,6 +448,12 @@ export async function runVmJob(jobId, payload) {
     }
 
     const sshOpts = { host: ip, port: sshPort, username: rootUser, password: rootPass };
+    // No mapping password (e.g. a KVM template): use the account cloud-init just
+    // created for the requester, whose password we generated.
+    if (!rootPass && cloudInitApplied && username && generatedPassword) {
+      sshOpts.username = username;
+      sshOpts.password = generatedPassword;
+    }
     const allStepResults = [];
 
     // --- Ansible initial setup (preferred when enabled) ---

@@ -34,9 +34,11 @@ export class HostKeyMismatchError extends Error {
   }
 }
 
-function drop(hostId) {
+// Remove a host's pooled connection. With `only`, remove it only if it is still
+// that entry: a stale connection's late "close" must not evict its successor.
+function drop(hostId, only = null) {
   const entry = pool.get(hostId);
-  if (!entry) return;
+  if (!entry || (only && entry !== only)) return;
   pool.delete(hostId);
   clearTimeout(entry.timer);
   try { entry.conn.end(); } catch (_) { /* already closed */ }
@@ -72,12 +74,16 @@ export function connect(host, { allowTofu = false, fresh = false } = {}) {
   const entry = { conn, timer: null, fingerprint: null, ready: null };
   entry.ready = new Promise((resolve, reject) => {
     let mismatch = null;
-    conn.on("ready", () => resolve());
+    let settled = false;
+    conn.on("ready", () => { settled = true; resolve(); });
     conn.on("error", (err) => {
-      drop(host.id);
-      reject(mismatch || err);
+      drop(host.id, entry);
+      if (!settled) { settled = true; reject(mismatch || err); }
     });
-    conn.on("close", () => drop(host.id));
+    conn.on("close", () => {
+      drop(host.id, entry);
+      if (!settled) { settled = true; reject(mismatch || new Error(`SSH connection to ${host.name} closed`)); }
+    });
     conn.connect({
       host: host.address,
       port: host.port || 22,
@@ -117,6 +123,7 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
     conn.exec(command, (err, stream) => {
       if (err) return reject(err);
       let stdout = "";
+      stream.on("error", reject);
       let stderr = "";
       const timer = setTimeout(() => {
         try { stream.close(); } catch (_) { /* ignore */ }

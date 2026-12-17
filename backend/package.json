@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
+    "test": "node --test test/*.test.js",
     "dev": "node --watch-path=./src src/server.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",

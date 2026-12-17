@@ -30,7 +30,7 @@ export function parseMetadata(xml) {
   const out = {};
   const m = /<(?:[A-Za-z0-9]+:)?guest\b([^>]*)\/?>/.exec(String(xml || ""));
   if (!m) return out;
-  const re = /([A-Za-z_][A-Za-z0-9_.-]*)="([^"]*)"/g;
+  const re = /([A-Za-z_][A-Za-z0-9_.:-]*)="([^"]*)"/g;
   let a;
   while ((a = re.exec(m[1]))) {
     if (a[1].startsWith("xmlns")) continue;
@@ -100,6 +100,33 @@ export function buildDomainXml(o) {
     `    <rng model="virtio"><backend model="random">/dev/urandom</backend></rng>`,
     `  </devices>`,
     `</domain>`,
+    "",
+  ].filter((l) => l !== null).join("\n");
+}
+
+/**
+ * Volume XML for `virsh vol-create`. vol-create-as makes qcow2 v2 (compat
+ * 0.10) images, which cannot grow once they have internal snapshots; this
+ * pins compat 1.1.
+ * @param o.name            volume name
+ * @param o.capacityBytes   virtual size
+ * @param o.backingPath     optional backing file (linked clone)
+ * @param o.backingFormat   "qcow2" or "raw"
+ */
+export function buildVolumeXml(o) {
+  const bytes = Math.max(1, Math.floor(Number(o.capacityBytes) || 0));
+  return [
+    "<volume>",
+    `  <name>${xmlEscape(o.name)}</name>`,
+    `  <capacity unit="bytes">${bytes}</capacity>`,
+    "  <target>",
+    '    <format type="qcow2"/>',
+    "    <compat>1.1</compat>",
+    "  </target>",
+    o.backingPath
+      ? `  <backingStore><path>${xmlEscape(o.backingPath)}</path><format type="${o.backingFormat === "raw" ? "raw" : "qcow2"}"/></backingStore>`
+      : null,
+    "</volume>",
     "",
   ].filter((l) => l !== null).join("\n");
 }
