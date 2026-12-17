@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Forge runtime image — packs artifacts from ./build.sh (container npm builds).
+# Nexus Forge runtime image — packs artifacts from ./build.sh (container npm builds).
 #
 #   ./build.sh && docker compose up -d
 #

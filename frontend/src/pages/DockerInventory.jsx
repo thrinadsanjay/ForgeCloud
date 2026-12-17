@@ -169,7 +169,7 @@ export default function DockerInventory() {
 
   const containerAct = async (hostId, containerId, action) => {
     setBusyKey(`${hostId}:${containerId}:${action}`);
-    window.dispatchEvent(new CustomEvent("forge:docker-action", {
+    window.dispatchEvent(new CustomEvent("nexus-forge:docker-action", {
       detail: { key: `${hostId}:${containerId}`, action },
     }));
     try {
@@ -183,7 +183,7 @@ export default function DockerInventory() {
           confirmLabel: "Delete",
           tone: "danger",
         }))) return;
-        window.dispatchEvent(new CustomEvent("forge:docker-action", {
+        window.dispatchEvent(new CustomEvent("nexus-forge:docker-action", {
           detail: { key: `${hostId}:${containerId}`, action: "delete" },
         }));
         await deleteDockerContainer(hostId, containerId);

@@ -2,7 +2,7 @@
 # Privilege group differs by family: Debian/Ubuntu → sudo; RHEL/SUSE → wheel.
 - name: Resolve privilege group for this OS
   ansible.builtin.set_fact:
-    _forge_priv_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
+    _nexus_forge_priv_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
 
 - name: Ensure sudo package is present when creating privileged users
   ansible.builtin.package:
@@ -18,7 +18,7 @@
       {{
         (
           (item.groups | default([]) | difference(['sudo', 'wheel']))
-          + ([_forge_priv_group] if (item.sudo | default(false) | bool) else [])
+          + ([_nexus_forge_priv_group] if (item.sudo | default(false) | bool) else [])
         ) | unique | list
       }}
     append: true
@@ -33,7 +33,7 @@
 
 - name: Grant passwordless sudo
   ansible.builtin.copy:
-    dest: "/etc/sudoers.d/90-forge-{{ item.name }}"
+    dest: "/etc/sudoers.d/90-nexus-forge-{{ item.name }}"
     content: "{{ item.name }} ALL=(ALL) NOPASSWD:ALL\n"
     owner: root
     group: root

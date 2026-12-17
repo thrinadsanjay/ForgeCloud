@@ -315,7 +315,7 @@ export default function ComputeInventory() {
     }))) return;
     setPending((p) => ({ ...p, [r.vmid]: action }));
     setError("");
-    window.dispatchEvent(new CustomEvent("forge:resource-action", { detail: { vmid: r.vmid, action } }));
+    window.dispatchEvent(new CustomEvent("nexus-forge:resource-action", { detail: { vmid: r.vmid, action } }));
     try {
       await resourceAction(r.type, r.vmid, action);
       setTimeout(load, 1200);

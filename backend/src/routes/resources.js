@@ -408,7 +408,7 @@ async function assertCanManage(req, res, type, numericVmid) {
 // Proxmox snapshot names: start with a letter, then letters/digits/_/-.
 const SNAP_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 // Our marker so we can find (and only touch) the backup job we manage per guest.
-const backupComment = (vmid) => `forge-backup-vmid-${vmid}`;
+const backupComment = (vmid) => `nexus-forge-backup-vmid-${vmid}`;
 
 function parseKeepLast(job) {
   const prune = job?.["prune-backups"];

@@ -1,5 +1,5 @@
 ---
-# Defaults — Forge overrides via --extra-vars / vars file.
+# Defaults — Nexus Forge overrides via --extra-vars / vars file.
 hostname: ""
 packages: []
 repositories: []
@@ -20,8 +20,8 @@ create_users: []
 #   { name, password?, groups?, sudo?, shell?, pubkey? }
 ssh_pwauth: true
 # Always keep password SSH enabled for portal users (sshd.yml forces this).
-remove_forge_key: false
-forge_pubkey: ""
-service_account: forge
+remove_nexus_forge_key: false
+nexus_forge_pubkey: ""
+service_account: nexus-forge
 manage_hostname: true
 update_package_cache: true

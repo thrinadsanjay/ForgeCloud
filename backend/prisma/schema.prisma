@@ -300,7 +300,7 @@ model AppBlueprint {
   urlTemplate     String   @default("")
   defaultVars     Json     @default("{}")
   sortOrder       Int      @default(0)
-  /// bundled = Forge predefined; custom = onboarded from git/mount overlay
+  /// bundled = Nexus Forge predefined; custom = onboarded from git/mount overlay
   source          String   @default("bundled")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

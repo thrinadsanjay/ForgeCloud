@@ -274,7 +274,7 @@ router.post("/admin/hostname-format/preview", (req, res) => {
   });
 });
 
-// Forge Assist usage (derived from saved chat sessions)
+// Nexus Forge Assist usage (derived from saved chat sessions)
 router.get("/admin/chat-analytics", async (req, res) => {
   const { getChatAnalytics } = await import("../services/chatStore.js");
   res.json(getChatAnalytics());

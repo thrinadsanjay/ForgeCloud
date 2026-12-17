@@ -11,7 +11,7 @@ function today() {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 const LEGACY_DISMISS_PREFIX = "ssp_expiry_dismissed_";
-const dismissKey = (vmid) => `forge_expiry_dismissed_${vmid}`;
+const dismissKey = (vmid) => `nexus_forge_expiry_dismissed_${vmid}`;
 
 function wasDismissedToday(vmid) {
   try {

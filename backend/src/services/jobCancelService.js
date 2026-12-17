@@ -440,18 +440,18 @@ export async function retryFailedApps(jobId, { actor, appIds } = {}) {
 
   const ansibleCfg = ansibleServiceConfig();
   // Blueprints use Ansible settings service account, never the portal form user.
-  if (!ansibleCfg.forgePrivateKey && !(ansibleCfg.serviceUser && ansibleCfg.servicePassword)) {
+  if (!ansibleCfg.nexusForgePrivateKey && !(ansibleCfg.serviceUser && ansibleCfg.servicePassword)) {
     throw new Error(
-      "No Ansible SSH credentials for blueprints. Set the service user and Forge deploy key under Admin → Automation → Ansible.",
+      "No Ansible SSH credentials for blueprints. Set the service user and Nexus Forge deploy key under Admin → Automation → Ansible.",
     );
   }
   const sshOpts = {
     host: resource.ip,
     port: 22,
     username: ansibleCfg.serviceUser,
-    ...(ansibleCfg.forgePrivateKey
+    ...(ansibleCfg.nexusForgePrivateKey
       ? {
-          privateKey: ansibleCfg.forgePrivateKey,
+          privateKey: ansibleCfg.nexusForgePrivateKey,
           ...(ansibleCfg.servicePassword ? { password: ansibleCfg.servicePassword } : {}),
         }
       : { password: ansibleCfg.servicePassword }),

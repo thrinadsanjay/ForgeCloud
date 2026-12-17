@@ -87,8 +87,8 @@ const CATEGORY_META = {
 };
 const CATEGORY_ORDER = ["vm", "stack"];
 
-const FAV_KEY = "forge.provision.favorites";
-const RECENT_KEY = "forge.provision.recent";
+const FAV_KEY = "nexus-forge.provision.favorites";
+const RECENT_KEY = "nexus-forge.provision.recent";
 
 function tplKey(kind, id) {
   return `${kind}:${id}`;
@@ -284,13 +284,13 @@ export default function Provision({ embedded = false }) {
         info("Provisioning started", "Follow live progress in the deployment monitor.", {
           actions: [{ key: "view", label: "Open deployments", href: `/deployments?tab=running&job=${encodeURIComponent(result.job.id)}` }],
         });
-        window.dispatchEvent(new CustomEvent("forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
+        window.dispatchEvent(new CustomEvent("nexus-forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
       } else if (result?.request?.id) {
         // High-config request paused for approval — pop the monitor so the user
         // sees it on hold until an admin approves it.
         setRequestNotice(`Request ${result.request.id} exceeds the size policy — it's on hold in the deployment monitor awaiting admin approval.`);
         warn("Awaiting approval", `Request ${result.request.id} exceeds the size policy and is on hold.`);
-        window.dispatchEvent(new CustomEvent("forge:open-deployment-monitor", { detail: { requestId: result.request.id } }));
+        window.dispatchEvent(new CustomEvent("nexus-forge:open-deployment-monitor", { detail: { requestId: result.request.id } }));
       }
     } catch (e) {
       const msg = e.response?.data?.error || e.message;

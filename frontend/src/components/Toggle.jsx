@@ -23,15 +23,15 @@ export default function Toggle({
 }) {
   const on = !!checked;
   return (
-    <div className={`forge-toggle-wrap forge-toggle-wrap-${size} ${label || description ? "has-copy" : ""} ${className}`.trim()}>
+    <div className={`nexus-forge-toggle-wrap nexus-forge-toggle-wrap-${size} ${label || description ? "has-copy" : ""} ${className}`.trim()}>
       {(label || description) && (
-        <div className="forge-toggle-copy">
+        <div className="nexus-forge-toggle-copy">
           {label && (
-            <label className="forge-toggle-label" htmlFor={id} onClick={(e) => e.preventDefault()}>
+            <label className="nexus-forge-toggle-label" htmlFor={id} onClick={(e) => e.preventDefault()}>
               {label}
             </label>
           )}
-          {description && <span className="forge-toggle-desc">{description}</span>}
+          {description && <span className="nexus-forge-toggle-desc">{description}</span>}
         </div>
       )}
       <button
@@ -42,17 +42,17 @@ export default function Toggle({
         aria-label={typeof label === "string" ? label : title}
         title={title}
         disabled={disabled}
-        className={`forge-toggle forge-toggle-${variant} forge-toggle-${size} ${on ? "on" : ""}`}
+        className={`nexus-forge-toggle nexus-forge-toggle-${variant} nexus-forge-toggle-${size} ${on ? "on" : ""}`}
         onClick={() => {
           if (disabled) return;
           onChange?.(!on);
         }}
       >
-        <span className="forge-toggle-track" aria-hidden="true">
+        <span className="nexus-forge-toggle-track" aria-hidden="true">
           {variant === "capsule" && (
-            <span className={`forge-toggle-caption ${on ? "is-on" : ""}`}>{on ? "On" : "Off"}</span>
+            <span className={`nexus-forge-toggle-caption ${on ? "is-on" : ""}`}>{on ? "On" : "Off"}</span>
           )}
-          <span className="forge-toggle-knob" />
+          <span className="nexus-forge-toggle-knob" />
         </span>
       </button>
     </div>

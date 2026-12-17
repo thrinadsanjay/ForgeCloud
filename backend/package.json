@@ -1,5 +1,5 @@
 {
-  "name": "forge-backend",
+  "name": "nexus-forge-backend",
   "version": "1.0.0",
   "type": "module",
   "scripts": {

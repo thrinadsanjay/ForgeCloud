@@ -419,18 +419,18 @@ export async function setCloudInit({ node = process.env.PROXMOX_NODE, vmid, host
 /**
  * Ansible bootstrap without snippet storage: Proxmox native cloud-init fields
  * (ciuser / cipassword / sshkeys). Creates the service account on first boot so
- * Forge can SSH in with the deploy key even when PasswordAuthentication is off.
+ * Nexus Forge can SSH in with the deploy key even when PasswordAuthentication is off.
  * Note: QEMU config has no `hostname` property — guest hostname comes from the
  * VM name (set at clone) and/or richer cloud-init user-data.
  *
  * Clears inherited `cicustom` from the template first — RHEL golden images often
- * ship vendor user-data that ignores ciuser and never creates the forge account.
+ * ship vendor user-data that ignores ciuser and never creates the nexus-forge account.
  */
 export async function setAnsibleBootstrapCi({
   node = process.env.PROXMOX_NODE,
   vmid,
   hostname,
-  serviceUser = "forge",
+  serviceUser = "nexus-forge",
   servicePassword = "",
   sshPublicKeys = [],
   clearCicustom = true,
@@ -441,7 +441,7 @@ export async function setAnsibleBootstrapCi({
     .join("\n");
 
   // Drop template cicustom so Proxmox-generated NoCloud data (ciuser/sshkeys) applies.
-  // Skip when caller already attached a Forge bootstrap snippet via cicustom.
+  // Skip when caller already attached a Nexus Forge bootstrap snippet via cicustom.
   if (clearCicustom) {
     await pveMutate("put", `/nodes/${node}/qemu/${vmid}/config`, { delete: "cicustom" }, { node }).catch((err) => {
       console.warn(`[proxmox] could not clear cicustom on ${vmid}: ${err.userMessage || err.message}`);
@@ -449,7 +449,7 @@ export async function setAnsibleBootstrapCi({
   }
 
   const payload = {
-    ciuser: String(serviceUser || "forge").trim() || "forge",
+    ciuser: String(serviceUser || "nexus-forge").trim() || "nexus-forge",
     searchdomain: "local",
     ipconfig0: "ip=dhcp",
   };
@@ -643,7 +643,7 @@ export async function getDiskSizeGB({ node = process.env.PROXMOX_NODE, vmid, dis
 }
 
 // Attach the VM's primary NIC to a bridge/VLAN. By default we tell cloud-init
-// to use DHCP (ipconfig0=ip=dhcp) — Forge does NOT assign a static IP unless
+// to use DHCP (ipconfig0=ip=dhcp) — Nexus Forge does NOT assign a static IP unless
 // IPAM is integrated and a reservation is passed in. A dotted iface
 // (vmbr0.100) is split into bridge + VLAN tag. Guest agent is enabled so we
 // can discover the DHCP-leased address after boot.
@@ -770,7 +770,7 @@ export async function uploadSnippet({
   }
 
   await ensureAuth();
-  const boundary = `----Forge${Date.now()}`;
+  const boundary = `----NexusForge${Date.now()}`;
   const body = [
     `--${boundary}`,
     'Content-Disposition: form-data; name="content"',
@@ -1072,7 +1072,7 @@ export async function getContainerStatus({ node = process.env.PROXMOX_NODE, vmid
 
 // Read every VM and container config and extract any IPv4 addresses that fall
 // in a static ipconfig/net definition. Used to reconcile the IP pool against
-// resources that Forge didn't create (e.g. manually-built VMs on Proxmox).
+// resources that Nexus Forge didn't create (e.g. manually-built VMs on Proxmox).
 export async function getUsedIpsFromConfigs({ node = process.env.PROXMOX_NODE }) {
   const ips = new Set();
   const ipRegex = /ip=(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/g;

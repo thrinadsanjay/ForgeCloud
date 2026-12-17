@@ -30,7 +30,7 @@ function formatK3sErr(method, pathName, err) {
  * Node's axios/http2 clients hang or take 20–60s against this cluster; curl is reliable.
  */
 async function curlApiOnce(cfg, method, apiPath, body, extraHeaders, timeoutMs, raw) {
-  const marker = "__FORGE_CURL_CODE__:";
+  const marker = "__NEXUS_FORGE_CURL_CODE__:";
   const args = [
     "-sS",
     "--http2",
@@ -53,7 +53,7 @@ async function curlApiOnce(cfg, method, apiPath, body, extraHeaders, timeoutMs, 
   if (body != null) {
     const payload = Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body);
     if (!headers["content-type"]) headers["content-type"] = "application/json";
-    bodyFile = path.join(os.tmpdir(), `forge-k3s-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.body`);
+    bodyFile = path.join(os.tmpdir(), `nexus-forge-k3s-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.body`);
     await fsPromises.writeFile(bodyFile, payload);
     args.push("--data-binary", `@${bodyFile}`);
   }
@@ -152,7 +152,7 @@ export async function testConnection({ timeoutMs = 8_000 } = {}) {
 }
 
 // --- Ownership labels ------------------------------------------------------
-// Forge stamps every namespace it creates with these labels so the UI can filter
+// Nexus Forge stamps every namespace it creates with these labels so the UI can filter
 // by owner / team. Keys are a valid DNS-subdomain-prefixed name.
 export const LABELS = {
   managed: "forge.io/managed",
@@ -737,7 +737,7 @@ export async function getWorkloadStack(namespace, name) {
     ingressPath: "/",
     pvcSizeGi: "",
     pvcMountPath: "/data",
-    labelsText: labelsText || "app.kubernetes.io/managed-by=forge",
+    labelsText: labelsText || "app.kubernetes.io/managed-by=nexus-forge",
     envText,
     cpuRequest: resources.requests?.cpu || "",
     memoryRequest: resources.requests?.memory || "",
@@ -1092,7 +1092,7 @@ export function streamPodLogs(namespace, pod, {
   };
 }
 
-/** One-shot command in a pod via kubectl (Forge writes a temp kubeconfig). */
+/** One-shot command in a pod via kubectl (Nexus Forge writes a temp kubeconfig). */
 export async function execInPod(namespace, pod, { command = "id", container } = {}) {
   const cmdParts = Array.isArray(command)
     ? command
@@ -1136,26 +1136,26 @@ export async function execInPod(namespace, pod, { command = "id", container } = 
 }
 
 export async function writeTempKubeconfig(cfg) {
-  const file = path.join(os.tmpdir(), `forge-kube-${Date.now()}.yaml`);
+  const file = path.join(os.tmpdir(), `nexus-forge-kube-${Date.now()}.yaml`);
   const skipTls = cfg.verifyTls ? "false" : "true";
   const token = String(cfg.token).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const content = `apiVersion: v1
 kind: Config
 clusters:
-- name: forge
+- name: nexus-forge
   cluster:
     server: ${cfg.url}
     insecure-skip-tls-verify: ${skipTls}
 users:
-- name: forge
+- name: nexus-forge
   user:
     token: "${token}"
 contexts:
-- name: forge
+- name: nexus-forge
   context:
-    cluster: forge
-    user: forge
-current-context: forge
+    cluster: nexus-forge
+    user: nexus-forge
+current-context: nexus-forge
 `;
   await fsPromises.writeFile(file, content, { mode: 0o600 });
   return file;
@@ -1467,7 +1467,7 @@ export async function createWorkloadStack({
 
 /**
  * Apply multi-document YAML into a namespace via the Kubernetes API
- * (server-side apply). Does not require kubectl on the Forge host.
+ * (server-side apply). Does not require kubectl on the Nexus Forge host.
  */
 export async function applyYamlManifests({ namespace, yamlText }) {
   const ns = String(namespace || "").trim();
@@ -1657,7 +1657,7 @@ async function patchApply(path, yamlBody, { timeoutMs = 45_000 } = {}) {
   try {
     return await request(
       "patch",
-      `${path}?fieldManager=forge&force=true`,
+      `${path}?fieldManager=nexus-forge&force=true`,
       yamlBody,
       { "Content-Type": "application/apply-patch+yaml" },
       { timeout: timeoutMs },

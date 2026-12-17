@@ -156,7 +156,7 @@ const SECTIONS = [
     label: "Hostname",
     icon: "🏷️",
     title: "Default hostname format",
-    summary: "Pattern used when Forge Assist or Provision invents a hostname. Include {app} for web/db/docker roles.",
+    summary: "Pattern used when Nexus Forge Assist or Provision invents a hostname. Include {app} for web/db/docker roles.",
   },
   {
     id: "workflows",

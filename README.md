@@ -1,6 +1,6 @@
-# ForgeCloud
+# Nexus Forge
 
-Self-service portal — **Forge**.
+Self-service portal — **Nexus Forge**.
 
 ## Docs
 
@@ -17,16 +17,16 @@ See `docker-compose.yml` and `.env.example`. Default UI: `http://localhost:4100`
 `README.md`, `LICENSE`), written by `.github/workflows/release.yml`:
 
 * every push to `development` runs `sh ./build.sh --artifacts-only`, builds
-  `ghcr.io/thrinadsanjay/forgecloud-forge` (`:sha-<commit>`, `:edge`), then rewrites `main` from
+  `ghcr.io/thrinadsanjay/nexus-forge` (`:sha-<commit>`, `:edge`), then rewrites `main` from
   `deploy/` with the image pinned by digest;
 * a tag `vX.Y.Z` on `development` also tags the image `X.Y.Z` and `X.Y`.
 
 Edit the release files in `deploy/`, never on `main`. `deploy/render-release.py` renders and
 checks them (images pinned by digest, no build, no Docker socket, data in named volumes); the job
 summary prints the NexusOS handoff block from `deploy/nexusos.yml`. The release requires
-`DB_PASSWORD`, `JWT_SECRET` and `FORGE_ADMIN_PASSWORD` (no built-in defaults) and publishes on
-`127.0.0.1` unless `FORGE_BIND` says otherwise.
+`DB_PASSWORD`, `JWT_SECRET` and `NEXUS_FORGE_ADMIN_PASSWORD` (no built-in defaults) and publishes on
+`127.0.0.1` unless `NEXUS_FORGE_BIND` says otherwise.
 
 One-time setup: after the first run, make the package public (GitHub → Packages →
-`forgecloud-forge` → Package settings → Change visibility → Public) so it can be pulled without
+`nexus-forge` → Package settings → Change visibility → Public) so it can be pulled without
 signing in, and allow the workflow to push to `main` if `main` is protected.

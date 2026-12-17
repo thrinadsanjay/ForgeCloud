@@ -1,7 +1,7 @@
-# Forge custom Ansible content pack
+# Nexus Forge custom Ansible content pack
 
 Use this layout for **additional** blueprints (git repo or host mount).
-Bundled Forge stacks stay in the app image; your pack is an overlay.
+Bundled Nexus Forge stacks stay in the app image; your pack is an overlay.
 
 ## Layout
 
@@ -24,7 +24,7 @@ apps/                        # optional compose stacks
 blueprints:
   - id: example-stack
     name: Example Stack
-    description: Sample Forge blueprint
+    description: Sample Nexus Forge blueprint
     enabled: true
     strategy: ansible          # ansible | compose | ansible+compose
     ansiblePlaybook: playbooks/example-stack.yml
@@ -46,11 +46,11 @@ blueprints:
 
 - Target inventory group: `guests`
 - Use `become: true` when installing system packages
-- Roles resolve from this pack first, then Forge bundled roles
+- Roles resolve from this pack first, then Nexus Forge bundled roles
 
-## Wire into Forge
+## Wire into Nexus Forge
 
-1. Put this tree in a git repo **or** a directory mounted into the Forge container
+1. Put this tree in a git repo **or** a directory mounted into the Nexus Forge container
 2. Admin → Automation → Ansible → set git URL (Sync) **or** mount path
-3. Forge onboards blueprints from `catalog.yaml` as **Custom**
+3. Nexus Forge onboards blueprints from `catalog.yaml` as **Custom**
 4. Clear git URL / mount path to offboard custom blueprints only

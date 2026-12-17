@@ -101,7 +101,7 @@ function dockerPill(tone) {
 }
 
 function openSupportChat() {
-  window.dispatchEvent(new CustomEvent("forge:open-chat", { detail: { prompt: "I need help with my resources" } }));
+  window.dispatchEvent(new CustomEvent("nexus-forge:open-chat", { detail: { prompt: "I need help with my resources" } }));
 }
 
 export default function UserDashboard() {

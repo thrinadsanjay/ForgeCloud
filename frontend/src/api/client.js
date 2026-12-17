@@ -4,7 +4,7 @@ const api = axios.create({ baseURL: "/api" });
 
 // Attach JWT from localStorage on every request.
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("forge_token") || localStorage.getItem("ssp_token");
+  const token = localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -14,7 +14,7 @@ api.interceptors.response.use(
   (r) => r,
   (err) => {
     if (err.response?.status === 401) {
-      localStorage.removeItem("forge_token");
+      localStorage.removeItem("nexus_forge_token");
       localStorage.removeItem("ssp_token");
       if (!window.location.pathname.startsWith("/login")) {
         window.location.href = "/login";
@@ -66,7 +66,7 @@ export const downloadAnsibleContentTemplate = async () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "forge-ansible-content-template.tar.gz";
+  a.download = "nexus-forge-ansible-content-template.tar.gz";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -167,7 +167,7 @@ export const sendChatMessage = (p) => api.post("/chat", p).then((r) => r.data);
 
 /** SSE chat turn — progressive `delta` events, then a final `done` payload. */
 export async function streamChatMessage(payload, { onStatus, onDelta, signal } = {}) {
-  const token = localStorage.getItem("forge_token") || localStorage.getItem("ssp_token");
+  const token = localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token");
   const res = await fetch("/api/chat/stream", {
     method: "POST",
     headers: {
@@ -180,7 +180,7 @@ export async function streamChatMessage(payload, { onStatus, onDelta, signal } =
   });
 
   if (res.status === 401) {
-    localStorage.removeItem("forge_token");
+    localStorage.removeItem("nexus_forge_token");
     localStorage.removeItem("ssp_token");
     if (!window.location.pathname.startsWith("/login")) {
       window.location.href = "/login";

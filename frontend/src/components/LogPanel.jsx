@@ -230,10 +230,10 @@ export default function LogPanel() {
       getJobs().then((d) => setJobs(Array.isArray(d) ? d : [])).catch(() => {});
       getProvisionRequests().then((d) => setRequests(Array.isArray(d) ? d : [])).catch(() => {});
     };
-    window.addEventListener("forge:open-deployment-monitor", onOpen);
+    window.addEventListener("nexus-forge:open-deployment-monitor", onOpen);
     window.addEventListener("ssp:open-deployment-monitor", onOpen);
     return () => {
-      window.removeEventListener("forge:open-deployment-monitor", onOpen);
+      window.removeEventListener("nexus-forge:open-deployment-monitor", onOpen);
       window.removeEventListener("ssp:open-deployment-monitor", onOpen);
     };
   }, [openPanel]);

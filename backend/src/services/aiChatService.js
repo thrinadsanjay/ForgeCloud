@@ -92,7 +92,7 @@ function requireKey(cfg) {
   const k = cfg.apiKey;
   if (k.startsWith("crsr_")) {
     throw new Error(
-      "That is a Cursor API key (crsr_…). Forge Assist cannot use it. Create a Gemini key at https://aistudio.google.com/apikey"
+      "That is a Cursor API key (crsr_…). Nexus Forge Assist cannot use it. Create a Gemini key at https://aistudio.google.com/apikey"
     );
   }
   if (cfg.provider === "gemini" && (k.startsWith("sk-") || k.startsWith("sk-proj-"))) {
@@ -278,7 +278,7 @@ async function chatAnthropic({ message, history, cfg }) {
 }
 
 /**
- * Forge Assist chat — provider selected via AI_PROVIDER.
+ * Nexus Forge Assist chat — provider selected via AI_PROVIDER.
  * Returns { functionCall: { name, args } | null, text, provider, model }.
  */
 export async function chatWithAssist({ message, history = [] }) {
@@ -291,8 +291,8 @@ export async function chatWithAssist({ message, history = [] }) {
       history,
       cfg,
       extraHeaders: {
-        "HTTP-Referer": env("FORGE_PUBLIC_URL", "http://localhost:4100"),
-        "X-Title": "Forge Assist",
+        "HTTP-Referer": env("NEXUS_FORGE_PUBLIC_URL", "http://localhost:4100"),
+        "X-Title": "Nexus Forge Assist",
       },
     });
   }
@@ -428,8 +428,8 @@ export async function testAiConnection() {
       Authorization: `Bearer ${cfg.apiKey || "ollama"}`,
     };
     if (cfg.provider === "openrouter") {
-      headers["HTTP-Referer"] = env("FORGE_PUBLIC_URL", "http://localhost:4100");
-      headers["X-Title"] = "Forge Assist";
+      headers["HTTP-Referer"] = env("NEXUS_FORGE_PUBLIC_URL", "http://localhost:4100");
+      headers["X-Title"] = "Nexus Forge Assist";
     }
     try {
       const res = await axios.post(

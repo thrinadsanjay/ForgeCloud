@@ -840,8 +840,8 @@ export default function KubernetesInventory({ initialNs = null, mode = "inventor
   const openK8sJobMonitor = (result, title, detail) => {
     if (!result?.job?.id) return false;
     toastInfo(title, detail);
-    window.dispatchEvent(new CustomEvent("forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
-    window.dispatchEvent(new CustomEvent("forge:pause-resource-watch", { detail: { ms: 90_000 } }));
+    window.dispatchEvent(new CustomEvent("nexus-forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
+    window.dispatchEvent(new CustomEvent("nexus-forge:pause-resource-watch", { detail: { ms: 90_000 } }));
     return true;
   };
 
@@ -1097,7 +1097,7 @@ export default function KubernetesInventory({ initialNs = null, mode = "inventor
           tone="warn"
           icon="⚠"
           title="Kubernetes is not configured"
-          description="Set the K3s API URL and token so Forge can list namespaces and workloads."
+          description="Set the K3s API URL and token so Nexus Forge can list namespaces and workloads."
           actionLabel="Open K3s settings"
           actionHref="/admin?tab=k3s"
           secondaryLabel={canProvision ? "Back to VMs" : "Back to Compute"}

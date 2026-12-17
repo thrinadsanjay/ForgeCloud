@@ -43,7 +43,7 @@ export function contentTemplateRoot() {
 
 export function contentCacheRoot() {
   return process.env.ANSIBLE_CONTENT_CACHE
-    || path.join(os.tmpdir(), "forge-ansible-content");
+    || path.join(os.tmpdir(), "nexus-forge-ansible-content");
 }
 
 function pinFromEnv() {
@@ -300,7 +300,7 @@ export async function syncAnsibleContent() {
     cloneUrl = url.replace(/^https:\/\//i, `https://x-access-token:${encodeURIComponent(token)}@`);
   }
 
-  const staging = await fsPromises.mkdtemp(path.join(os.tmpdir(), "forge-content-sync-"));
+  const staging = await fsPromises.mkdtemp(path.join(os.tmpdir(), "nexus-forge-content-sync-"));
   try {
     const clone = await run("git", ["clone", "--depth", "1", "--branch", branch, cloneUrl, "repo"], { cwd: staging });
     if (clone.code !== 0) {
@@ -343,10 +343,10 @@ export async function syncAnsibleContent() {
 export async function buildContentTemplateArchive() {
   const root = contentTemplateRoot();
   if (!root || !fs.existsSync(root)) {
-    throw new Error("Content template pack not found in the Forge image");
+    throw new Error("Content template pack not found in the Nexus Forge image");
   }
-  const tmp = await fsPromises.mkdtemp(path.join(os.tmpdir(), "forge-content-tmpl-"));
-  const out = path.join(tmp, "forge-ansible-content-template.tar.gz");
+  const tmp = await fsPromises.mkdtemp(path.join(os.tmpdir(), "nexus-forge-content-tmpl-"));
+  const out = path.join(tmp, "nexus-forge-ansible-content-template.tar.gz");
   const tar = await run("tar", ["-czf", out, "-C", root, "."]);
   if (tar.code !== 0 || !fs.existsSync(out)) {
     await fsPromises.rm(tmp, { recursive: true, force: true }).catch(() => {});
@@ -355,7 +355,7 @@ export async function buildContentTemplateArchive() {
   const buf = await fsPromises.readFile(out);
   await fsPromises.rm(tmp, { recursive: true, force: true }).catch(() => {});
   return {
-    filename: "forge-ansible-content-template.tar.gz",
+    filename: "nexus-forge-ansible-content-template.tar.gz",
     contentType: "application/gzip",
     buffer: buf,
   };

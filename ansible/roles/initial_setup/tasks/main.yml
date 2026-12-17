@@ -1,7 +1,7 @@
 ---
 - name: Refuse Windows guests (not supported in MVP)
   ansible.builtin.fail:
-    msg: "Forge initial_setup supports Linux only (Debian/Ubuntu/RHEL/SUSE). Windows is deferred."
+    msg: "Nexus Forge initial_setup supports Linux only (Debian/Ubuntu/RHEL/SUSE). Windows is deferred."
   when: ansible_system == "Win32NT" or ansible_os_family == "Windows"
 
 - name: Assert supported Linux family
@@ -43,6 +43,6 @@
 - name: SSH password authentication policy
   ansible.builtin.include_tasks: sshd.yml
 
-- name: Remove Forge deploy key after setup
-  ansible.builtin.include_tasks: remove_forge_key.yml
-  when: remove_forge_key | bool and forge_pubkey | length > 0
+- name: Remove Nexus Forge deploy key after setup
+  ansible.builtin.include_tasks: remove_nexus_forge_key.yml
+  when: remove_nexus_forge_key | bool and nexus_forge_pubkey | length > 0

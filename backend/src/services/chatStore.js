@@ -261,7 +261,7 @@ function sessionWasApproved(messages) {
   );
 }
 
-/** Aggregate Forge Assist usage across all users (admin). */
+/** Aggregate Nexus Forge Assist usage across all users (admin). */
 export function getChatAnalytics() {
   const intentCounts = {};
   const kindCounts = {};

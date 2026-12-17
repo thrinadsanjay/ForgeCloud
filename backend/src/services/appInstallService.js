@@ -37,7 +37,7 @@ async function runContentPlaybook({ playbookRel, host, port, ansibleUser, passwo
   if (!fs.existsSync(playbook)) throw new Error(`Playbook not found: ${playbookRel}`);
   const cfgRoot = ansibleRoot();
   const cfg = path.join(cfgRoot, "ansible.cfg");
-  const tmp = await fsPromises.mkdtemp(path.join(os.tmpdir(), "forge-app-ansible-"));
+  const tmp = await fsPromises.mkdtemp(path.join(os.tmpdir(), "nexus-forge-app-ansible-"));
   const inventoryPath = path.join(tmp, "hosts.ini");
   const varsPath = path.join(tmp, "vars.json");
   const keyPath = path.join(tmp, "key");
@@ -81,7 +81,7 @@ async function runComposeOnGuest({ sshOpts, composeRel, project, envMap, onOutpu
   const local = resolveContentPath(composeRel);
   if (!fs.existsSync(local)) throw new Error(`Compose file not found: ${composeRel}`);
   const localDir = path.dirname(local);
-  const remoteDir = `/opt/forge-apps/${project}`;
+  const remoteDir = `/opt/nexus-forge-apps/${project}`;
   const remoteCompose = `${remoteDir}/docker-compose.yml`;
 
   // Copy compose plus any sibling files (e.g. prometheus.yml) the stack may mount.
@@ -158,7 +158,7 @@ function endpointFor(app, ip, notes) {
 }
 
 async function runComposeYamlOnGuest({ sshOpts, yaml, project, envMap, onOutput }) {
-  const remoteDir = `/opt/forge-apps/${project}`;
+  const remoteDir = `/opt/nexus-forge-apps/${project}`;
   const remoteCompose = `${remoteDir}/docker-compose.yml`;
   await writeRemoteFile(sshOpts, remoteCompose, yaml);
   const envLines = Object.entries(envMap || {}).map(([k, v]) => `${k}=${v}`).join("\n");
@@ -211,7 +211,7 @@ export async function installAppsOnGuest({
           password: sshOpts.password,
           privateKeyPem: sshOpts.privateKey,
           vars: {
-            forge_service_user: cfg.serviceUser || sshOpts.username,
+            nexus_forge_service_user: cfg.serviceUser || sshOpts.username,
             ...(app.defaultVars || {}),
           },
           onOutput,

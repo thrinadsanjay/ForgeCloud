@@ -12,12 +12,12 @@
     name: "{{ nginx_proxy_packages_redhat }}"
     state: present
 
-- name: Create Forge proxy site
+- name: Create Nexus Forge proxy site
   ansible.builtin.copy:
-    dest: "{{ '/etc/nginx/sites-available/forge-proxy' if ansible_os_family == 'Debian' else '/etc/nginx/conf.d/forge-proxy.conf' }}"
+    dest: "{{ '/etc/nginx/sites-available/nexus-forge-proxy' if ansible_os_family == 'Debian' else '/etc/nginx/conf.d/nexus-forge-proxy.conf' }}"
     mode: "0644"
     content: |
-      # Forge NGINX reverse proxy blueprint
+      # Nexus Forge NGINX reverse proxy blueprint
       # Change proxy_pass to your backend, then: certbot --nginx -d your.domain
       server {
         listen 80 default_server;
@@ -33,9 +33,9 @@
           proxy_set_header X-Forwarded-Proto $scheme;
         }
 
-        location = /forge-proxy-ready {
+        location = /nexus-forge-proxy-ready {
           default_type text/plain;
-          return 200 'Forge NGINX proxy ready\n';
+          return 200 'Nexus Forge NGINX proxy ready\n';
         }
       }
   notify: Reload nginx
@@ -49,10 +49,10 @@
         state: absent
       notify: Reload nginx
 
-    - name: Link forge-proxy site
+    - name: Link nexus-forge-proxy site
       ansible.builtin.file:
-        src: /etc/nginx/sites-available/forge-proxy
-        dest: /etc/nginx/sites-enabled/forge-proxy
+        src: /etc/nginx/sites-available/nexus-forge-proxy
+        dest: /etc/nginx/sites-enabled/nexus-forge-proxy
         state: link
       notify: Reload nginx
 

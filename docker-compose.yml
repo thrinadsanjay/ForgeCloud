@@ -1,4 +1,4 @@
-# Forge — container deployment.
+# Nexus Forge — container deployment.
 #
 # Build (no host npm; all Node work in containers):
 #   ./build.sh
@@ -10,37 +10,37 @@
 # Debian 13 / Proxmox: AppArmor docker-default blocks Node during `docker build`.
 # build.sh runs npm/vite/prisma via `docker run --security-opt apparmor=unconfined`.
 #
-# Runtime data lives in PostgreSQL (forge-db volume). Configuration is done
+# Runtime data lives in PostgreSQL (nexus-forge-db volume). Configuration is done
 # at runtime via env vars below and/or the in-app Settings page.
 
 services:
   db:
     image: postgres:16-alpine
-    container_name: forge-db
+    container_name: nexus-forge-db
     restart: unless-stopped
     security_opt:
       - apparmor=unconfined
     environment:
-      POSTGRES_DB: proxmox_ssp
-      POSTGRES_USER: ssp
+      POSTGRES_DB: nexus_forge
+      POSTGRES_USER: nexus
       POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
     volumes:
-      - forge-db:/var/lib/postgresql/data
+      - nexus-forge-db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ssp -d proxmox_ssp"]
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus_forge"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
-  forge:
+  nexus-forge:
     build:
       context: .
       dockerfile: Dockerfile
     security_opt:
       - apparmor=unconfined
-    image: forge:latest
-    container_name: forge
+    image: nexus-forge:latest
+    container_name: nexus-forge
     restart: unless-stopped
     depends_on:
       db:
@@ -50,15 +50,15 @@ services:
     environment:
       NODE_ENV: production
       PORT: "4100"
-      DATABASE_URL: postgresql://ssp:${DB_PASSWORD:-changeme}@db:5432/proxmox_ssp
+      DATABASE_URL: postgresql://nexus:${DB_PASSWORD:-changeme}@db:5432/nexus_forge
       # --- Set these for a real deployment (or configure via Settings UI) ---
       # JWT_SECRET: "change-me-to-a-long-random-string"
-      # FORGE_ADMIN_PASSWORD: "set-a-strong-first-run-admin-password"
+      # NEXUS_FORGE_ADMIN_PASSWORD: "set-a-strong-first-run-admin-password"
       # PROXMOX_HOST: "10.0.0.10"
       # PROXMOX_PORT: "8006"
       # PROXMOX_NODE: "pve"
       # PROXMOX_USE_API_TOKEN: "true"
-      # PROXMOX_TOKEN_ID: "root@pam!forge-portal"
+      # PROXMOX_TOKEN_ID: "root@pam!nexus-forge-portal"
       # PROXMOX_TOKEN_SECRET: "..."
       # PROXMOX_USERNAME: "root@pam"
       # PROXMOX_PASSWORD: "..."
@@ -74,4 +74,4 @@ services:
       start_period: 15s
 
 volumes:
-  forge-db:
+  nexus-forge-db:

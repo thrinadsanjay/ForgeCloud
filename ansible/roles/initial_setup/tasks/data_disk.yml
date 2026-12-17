@@ -79,7 +79,7 @@
 
 - name: Set filesystem type (xfs preferred for large data volumes)
   ansible.builtin.set_fact:
-    forge_data_fstype: "{{ 'xfs' if has_mkfs_xfs.rc == 0 else 'ext4' }}"
+    nexus_forge_data_fstype: "{{ 'xfs' if has_mkfs_xfs.rc == 0 else 'ext4' }}"
 
 - name: Create logical volumes
   ansible.builtin.command: lvcreate -L {{ item.size_gb }}G -n {{ item.lv }} {{ data_vg_name }}
@@ -105,7 +105,7 @@
   loop_control:
     label: "{{ item.item.lv }}"
   when:
-    - forge_data_fstype == 'xfs'
+    - nexus_forge_data_fstype == 'xfs'
     - (item.stdout | default('') | trim | length) == 0
   changed_when: true
 
@@ -115,7 +115,7 @@
   loop_control:
     label: "{{ item.item.lv }}"
   when:
-    - forge_data_fstype == 'ext4'
+    - nexus_forge_data_fstype == 'ext4'
     - (item.stdout | default('') | trim | length) == 0
   changed_when: true
 
@@ -132,7 +132,7 @@
   ansible.builtin.mount:
     path: "{{ item.path }}"
     src: "/dev/{{ data_vg_name }}/{{ item.lv }}"
-    fstype: "{{ forge_data_fstype }}"
+    fstype: "{{ nexus_forge_data_fstype }}"
     opts: defaults
     state: mounted
   loop: "{{ data_mounts }}"

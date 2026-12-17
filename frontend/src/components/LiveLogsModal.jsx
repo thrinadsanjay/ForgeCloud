@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
 function authToken() {
-  return localStorage.getItem("forge_token") || localStorage.getItem("ssp_token") || "";
+  return localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token") || "";
 }
 
 /**
- * Live log follower over a Forge WebSocket (docker-logs / k8s-logs).
+ * Live log follower over a Nexus Forge WebSocket (docker-logs / k8s-logs).
  * @param {{ title: string, wsPath: string, params: Record<string,string>, onClose: () => void }} props
  */
 export default function LiveLogsModal({ title, wsPath, params, onClose }) {

@@ -452,7 +452,7 @@ export default function Deployments() {
 
   const handleRetry = async (row) => {
     if (!window.confirm(
-      `Retry this failed deployment?\n\n${row.title}\n\nIf the VM still exists, Forge will continue from the failed step on the same deployment. Otherwise it cleans up leftovers and rebuilds under the same job id.`
+      `Retry this failed deployment?\n\n${row.title}\n\nIf the VM still exists, Nexus Forge will continue from the failed step on the same deployment. Otherwise it cleans up leftovers and rebuilds under the same job id.`
     )) return;
     setRetryingId(row.id);
     setNotice("");

@@ -108,7 +108,7 @@ export default function ComposeProvision({ embedded = false }) {
       const result = await deployCompose({ hostId, project, source });
       if (result?.job?.id) {
         info("Compose deploy started", `Project "${project}" is deploying — watch the deployment monitor.`);
-        window.dispatchEvent(new CustomEvent("forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
+        window.dispatchEvent(new CustomEvent("nexus-forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
       } else {
         success("Compose deploy submitted", `Project "${project}" was accepted.`);
       }

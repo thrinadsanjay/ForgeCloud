@@ -197,7 +197,7 @@ router.get("/catalog/iac", (req, res) => {
     return res.status(404).json({ error: `Template not found: ${kind}/${id}` });
   }
 
-  const baseUrl = process.env.FORGE_PUBLIC_URL || process.env.SSP_PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
+  const baseUrl = process.env.NEXUS_FORGE_PUBLIC_URL || process.env.SSP_PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
   const file = generateIac({ tool, kind, template, baseUrl });
   res.json(file);
 });

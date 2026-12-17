@@ -4,7 +4,7 @@ import { firstName } from "./dash/shared.jsx";
 import "./dash/fdash.css";
 
 function openChat(prompt) {
-  window.dispatchEvent(new CustomEvent("forge:open-chat", { detail: { prompt } }));
+  window.dispatchEvent(new CustomEvent("nexus-forge:open-chat", { detail: { prompt } }));
 }
 
 export default function Support() {
@@ -17,7 +17,7 @@ export default function Support() {
           <p className="fdash-eyebrow">Support</p>
           <h1>How can we help, {firstName(user)}?</h1>
           <p className="fdash-sub">
-            Get answers from Forge Copilot, open a ticket with your platform team, or jump to common tasks.
+            Get answers from Nexus Forge Copilot, open a ticket with your platform team, or jump to common tasks.
           </p>
         </div>
       </header>
@@ -27,7 +27,7 @@ export default function Support() {
           <span className="fdash-kpi-icon" style={{ color: "var(--brand)", background: "var(--brand-tint)" }}>🤖</span>
           <h2>AI Copilot</h2>
           <p className="muted">Ask about provisioning, sizing, failures, or how to manage your VMs.</p>
-          <button type="button" className="btn btn-primary" onClick={() => openChat("I need help with Forge")}>
+          <button type="button" className="btn btn-primary" onClick={() => openChat("I need help with Nexus Forge")}>
             Start chat
           </button>
         </article>

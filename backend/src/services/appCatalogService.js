@@ -4,7 +4,7 @@ import path from "path";
 
 const apps = new Map();
 
-/** Recommended Forge blueprints — metadata + install paths under ansible/content. */
+/** Recommended Nexus Forge blueprints — metadata + install paths under ansible/content. */
 const SEED_APPS = [
   {
     id: "docker",

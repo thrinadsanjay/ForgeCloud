@@ -73,7 +73,7 @@ const NAV = [
       { id: "usage", label: "Usage", icon: "cost", href: "/usage" },
       { id: "cost", label: "Cost", icon: "cost" },
       { id: "approvals", label: "Approvals", icon: "shield" },
-      { id: "assist", label: "Forge Assist", icon: "spark" },
+      { id: "assist", label: "Nexus Forge Assist", icon: "spark" },
     ],
   },
 ];
@@ -187,7 +187,7 @@ function RolesPage() {
     {
       id: "user",
       icon: { label: "Us", bg: "#2563eb" },
-      can: ["Provision own resources", "View own deployments", "Use Forge Assist"],
+      can: ["Provision own resources", "View own deployments", "Use Nexus Forge Assist"],
     },
   ];
   const matrix = [

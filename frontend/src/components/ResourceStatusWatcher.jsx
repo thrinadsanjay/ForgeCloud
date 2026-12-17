@@ -27,11 +27,11 @@ export default function ResourceStatusWatcher() {
       const ms = Number(ev.detail?.ms);
       pauseUntil.current = Date.now() + (Number.isFinite(ms) && ms > 0 ? ms : 90_000);
     };
-    window.addEventListener("forge:resource-action", onAction);
-    window.addEventListener("forge:pause-resource-watch", onPause);
+    window.addEventListener("nexus-forge:resource-action", onAction);
+    window.addEventListener("nexus-forge:pause-resource-watch", onPause);
     return () => {
-      window.removeEventListener("forge:resource-action", onAction);
-      window.removeEventListener("forge:pause-resource-watch", onPause);
+      window.removeEventListener("nexus-forge:resource-action", onAction);
+      window.removeEventListener("nexus-forge:pause-resource-watch", onPause);
     };
   }, []);
 

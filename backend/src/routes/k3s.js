@@ -11,7 +11,7 @@ router.use(requireAuth);
 
 const LBL = k8s.LABELS;
 const LEGACY = k8s.LEGACY_LABELS;
-const MANAGED = "forge";
+const MANAGED = "forge"; // k8s label value already stamped on live namespaces; kept on purpose
 const LEGACY_MANAGED = "ssp";
 
 function nsLabels(ns) {
@@ -31,7 +31,7 @@ function teamLabel(labels) {
 }
 
 // A user may see a namespace if they're an admin, its owner, or a member of the
-// team (group) it belongs to. Only Forge-managed namespaces are ever considered.
+// team (group) it belongs to. Only Nexus Forge-managed namespaces are ever considered.
 function canSee(user, ns) {
   const labels = nsLabels(ns);
   if (!isManagedNs(labels)) return false;
@@ -216,12 +216,12 @@ router.get("/k3s/context", (req, res) => {
 // List namespaces visible to the caller.
 router.get("/k3s/namespaces", async (req, res) => {
   try {
-    const [forgeNs, legacyNs] = await Promise.all([
+    const [nexusForgeNs, legacyNs] = await Promise.all([
       k8s.listNamespaces({ labelSelector: `${LBL.managed}=${MANAGED}` }),
       k8s.listNamespaces({ labelSelector: `${LEGACY.managed}=${LEGACY_MANAGED}` }),
     ]);
     const byName = new Map();
-    for (const ns of [...forgeNs, ...legacyNs]) {
+    for (const ns of [...nexusForgeNs, ...legacyNs]) {
       byName.set(ns.metadata?.name, ns);
     }
     const all = [...byName.values()];

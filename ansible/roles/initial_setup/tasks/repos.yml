@@ -24,7 +24,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Prefer zypper CLI so we do not require community.general on the Forge image.
+# Prefer zypper CLI so we do not require community.general on the Nexus Forge image.
 - name: Zypper repositories (SUSE / openSUSE)
   ansible.builtin.command:
     cmd: >-

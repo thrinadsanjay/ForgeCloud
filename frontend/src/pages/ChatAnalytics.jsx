@@ -60,15 +60,15 @@ export default function ChatAnalytics() {
   if (loading) {
     return (
       <div className="adm-board">
-        <AdminPageHeader title="Forge Assist" description="Loading analytics…" />
-        <p className="muted">Loading Forge Assist analytics…</p>
+        <AdminPageHeader title="Nexus Forge Assist" description="Loading analytics…" />
+        <p className="muted">Loading Nexus Forge Assist analytics…</p>
       </div>
     );
   }
   if (error) {
     return (
       <div className="adm-board">
-        <AdminPageHeader title="Forge Assist" description="Could not load analytics." />
+        <AdminPageHeader title="Nexus Forge Assist" description="Could not load analytics." />
         <p className="muted" role="alert">{error}</p>
       </div>
     );
@@ -80,7 +80,7 @@ export default function ChatAnalytics() {
   return (
     <div className="adm-board">
       <AdminPageHeader
-        title="Forge Assist"
+        title="Nexus Forge Assist"
         description="Derived from saved chat sessions — top intents, approve vs drop-off after a plan is shown, and fields users change most between proposals."
       />
 

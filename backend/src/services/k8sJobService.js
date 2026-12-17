@@ -23,7 +23,7 @@ function skipPending(steps) {
 }
 
 /**
- * Async K8s apply tracked as a Forge job (shows in the deployment monitor).
+ * Async K8s apply tracked as a Nexus Forge job (shows in the deployment monitor).
  */
 export async function runK8sApplyJob(jobId, { namespace, yamlText } = {}) {
   let steps = [

@@ -303,7 +303,7 @@ const DEFAULT_FORM = {
   ingressPath: "/",
   pvcSizeGi: "",
   pvcMountPath: "/data",
-  labelsText: "app.kubernetes.io/managed-by=forge",
+  labelsText: "app.kubernetes.io/managed-by=nexus-forge",
   envText: "",
   cpuRequest: "100m",
   memoryRequest: "128Mi",
@@ -456,7 +456,7 @@ export default function K8sDeployPanel({ namespace, editName = null, onClose, on
     const usedYaml = isEdit || mode === "yaml" || yamlDirty;
     const manifest = usedYaml ? (yamlDirty ? yaml : generated) : generated;
 
-    window.dispatchEvent(new CustomEvent("forge:pause-resource-watch", { detail: { ms: 120_000 } }));
+    window.dispatchEvent(new CustomEvent("nexus-forge:pause-resource-watch", { detail: { ms: 120_000 } }));
 
     try {
       if (!manifest.trim()) throw new Error(usedYaml ? "YAML is empty" : "Fill workload name and image first");
@@ -471,7 +471,7 @@ export default function K8sDeployPanel({ namespace, editName = null, onClose, on
           usedYaml ? "YAML apply started" : "Stack deploy started",
           `Applying ${docs.length} object${docs.length === 1 ? "" : "s"} in ${namespace} — watch the deployment monitor.`,
         );
-        window.dispatchEvent(new CustomEvent("forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
+        window.dispatchEvent(new CustomEvent("nexus-forge:open-deployment-monitor", { detail: { jobId: result.job.id } }));
         onDeployed?.();
         onClose?.();
       } else {
