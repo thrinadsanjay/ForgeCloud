@@ -1,10 +1,15 @@
 # Nexus Forge
 
-Self-service portal — **Nexus Forge**.
+Self-service private-cloud portal — **Nexus Forge** (formerly Forge / ForgeCloud). Users request
+virtual machines and applications from a catalog; Nexus Forge provisions them on **Proxmox VE** or
+on plain **KVM/QEMU hosts through libvirt over SSH**, with approvals, quotas, expiry, snapshots, a
+browser console, cloud-init and Ansible.
 
 ## Docs
 
 - [Catalog & SSO admin guide](docs/admin-catalog-guide.md) — Packages, App roles, Hostname sync, OIDC presets, and validation rules.
+- [KVM/libvirt provider and roadmap](docs/roadmap-kvm-parity.md) — what the KVM provider does today, how to
+  prepare a host, and the phased plan towards Proxmox-level features.
 - Design notes under `docs/superpowers/specs/` (application package roles, Ansible bootstrap).
 
 ## Quick start

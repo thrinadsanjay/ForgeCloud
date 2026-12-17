@@ -1,0 +1,155 @@
+# KVM/libvirt provider and the road to Proxmox parity
+
+Nexus Forge drives two kinds of compute:
+
+* **Proxmox VE**, through its HTTPS API (as before), and
+* **plain KVM/QEMU hosts**, through `virsh` over SSH. No agent is installed on the host, and no
+  libvirt TCP/TLS listener has to be opened.
+
+This page covers what the KVM provider does today (Phase 1), how to prepare a host, how it
+works, and the plan for the later phases.
+
+## Phase 1: what works today
+
+| Feature | Proxmox VE | KVM/libvirt |
+|---|---|---|
+| Catalog templates | VM templates mapped under Admin → Mappings | qcow2/raw images in the host's template pool, described under Admin → KVM hosts → Templates |
+| Provisioning | full clone | linked clone (qcow2 overlay on the template image, compat 1.1) |
+| cloud-init | Proxmox cloud-init drive and snippets | NoCloud seed (user-data, meta-data, network-config) on a read-only virtio disk |
+| CPU / RAM / OS-disk resize | yes | yes (applied on the next reboot, which then does a shutdown + start, as on Proxmox) |
+| Extra data disk | yes | yes (virtio, `vdb`…`vdh`) |
+| Power: start, shutdown, stop, reboot, reset | yes | yes |
+| Snapshots | yes, with or without RAM | yes: qcow2 internal snapshots, which include RAM when the guest is running |
+| Guest IP discovery | QEMU guest agent | guest agent, else the libvirt DHCP lease |
+| Browser screen console (noVNC) | yes (new in Nexus Forge) | yes (VNC on the host's loopback, relayed through the SSH connection) |
+| SSH terminal, Ansible, app installs | yes | yes (same code: they talk to the guest, not the hypervisor) |
+| Ownership tags, expiry, quotas, approvals, chargeback | yes | yes (tags live in the domain's libvirt metadata) |
+| Scheduled backups | vzdump jobs | not yet (Phase 2): use snapshots |
+| LXC containers and stacks | yes | no |
+
+The UI marks KVM guests with a **KVM** badge and hides the actions a provider cannot do (each
+guest carries a `capabilities` object).
+
+## Preparing a KVM host
+
+Any Linux machine with KVM and libvirt works: Debian/Ubuntu, RHEL/Rocky/Alma, Fedora, Arch, …
+
+```bash
+# Debian/Ubuntu
+apt install qemu-system-x86 qemu-utils libvirt-daemon-system cloud-image-utils
+# RHEL family
+dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libvirtd
+```
+
+1. **Pools.** Nexus Forge needs a storage pool for guest disks (`default` is fine) and a pool
+   that holds template images; it can be the same pool, but a separate one keeps the catalog
+   tidy:
+   ```bash
+   virsh pool-define-as templates dir --target /var/lib/libvirt/templates
+   virsh pool-build templates && virsh pool-start templates && virsh pool-autostart templates
+   ```
+2. **Network.** The libvirt `default` NAT network works out of the box (IP discovery can use its
+   DHCP leases). For guests on your LAN, create a Linux bridge and set the host's network to
+   `bridge:br0`. Guests then need the QEMU guest agent for IP discovery; Nexus Forge's seed
+   installs it on first boot.
+3. **Templates.** Copy cloud images (Ubuntu, Debian, Rocky, Alma, Fedora… the `*.qcow2` /
+   `*.img` "cloud" or "generic cloud" builds) into the template pool and run
+   `virsh pool-refresh templates`.
+4. **SSH access.** Create a key pair for Nexus Forge, and put the public key in
+   `authorized_keys` of `root`, or of a user in the `libvirt` group that can run `virsh -c
+   qemu:///system`.
+5. **Add the host** under Admin → KVM hosts, paste the private key, press **Test**, compare the
+   fingerprint shown with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the host, and
+   accept it. **Check host** runs the pre-flight checklist (KVM acceleration, libvirt, qemu-img,
+   a seed-ISO tool, pools, network). Under **Templates**, give each image a catalog name, the
+   default login user and the package manager: it then appears on the Provision page.
+
+## How it works
+
+* **Identity.** A Proxmox guest is still its numeric VMID. A KVM guest is
+  `kvm:<hostId>:<domainUuid>` and a KVM template `kvmtpl:<hostId>:<volume>`. Both are safe in
+  URLs and are what ownership, expiry, jobs and audit records store.
+* **Provider contract.** `backend/src/providers/contract.js` lists the functions every provider
+  implements (Proxmox's names and argument shapes). `hypervisorFor(id)` picks the module, so the
+  provisioner, the resource routes, expiry enforcement and the assistant do not branch on the
+  provider.
+* **Metadata.** Tags, hostname, OS type, the template and the seed volume are kept in a
+  `<nf:guest>` element (namespace `https://nexus-forge.dev/xmlns/guest/1`) inside the domain XML,
+  so they travel with the domain and survive a Nexus Forge reinstall.
+* **Security.** Every SSH command is an argument vector quoted for the remote shell; no user
+  input is interpolated into a script. The host key is pinned on the first **Test** and checked
+  on every connection: a changed key stops all calls until an admin forgets the old key and
+  accepts the new one. VNC listens on `127.0.0.1` of the host only; the browser reaches it
+  through a one-time, 30-second console ticket and the SSH connection. The private key is
+  stored in PostgreSQL (see suggestion 1 below).
+* **Seed ISO.** Built in the Nexus Forge container with `xorriso` when present, otherwise on the
+  host with `cloud-localds`, `genisoimage` or `xorriso`, and uploaded into the guest pool. It is
+  attached as a read-only virtio disk: the slim kernels in some minimal cloud images have no
+  SATA driver.
+
+### Known limits of Phase 1
+
+* The template you pick decides the host; there is no automatic placement across KVM hosts yet.
+* One NIC per guest, on the host's configured network or bridge. Static IPs/IPAM are not wired
+  yet (same as Proxmox today).
+* BIOS boot only (no UEFI/OVMF, Secure Boot or vTPM yet).
+* Internal snapshots need qcow2 disks. Disks made by early builds are qcow2 v2 and cannot grow
+  while they have snapshots; Nexus Forge says so and asks to delete the snapshots first.
+
+## Roadmap
+
+### Phase 2: data protection
+* Scheduled KVM backups: `virsh backup-begin` (incremental, with checkpoints) or `qemu-img
+  convert` to a backup target (directory, NFS, S3-compatible), with retention.
+* Restore to the same or a new guest; file-level restore through a mounted backup.
+* One backup page for both providers (Proxmox vzdump jobs and KVM jobs).
+
+### Phase 3: mobility
+* Live and offline migration between KVM hosts (`virsh migrate --live --persistent
+  --copy-storage-inc`, or shared storage).
+* Host maintenance mode that evacuates guests.
+* Placement: pick the host by free RAM/CPU, team tags and anti-affinity when the template image
+  exists on several hosts (template replication between hosts).
+* Cross-provider import: Proxmox → KVM and back through `qemu-img convert`.
+
+### Phase 4: storage and networking
+* Pool management from the UI: directory, LVM-thin, ZFS, NFS, iSCSI, Ceph RBD.
+* Linux bridges, VLAN-tagged interfaces, Open vSwitch; several NICs per guest.
+* IPAM-backed static addresses and DHCP reservations (shared with Proxmox).
+* SDN-lite: VXLAN zones between hosts.
+
+### Phase 5: high availability and clusters
+* Host heartbeats with fencing hooks (IPMI/Redfish).
+* Automatic restart of guests on another host when they use shared storage.
+* A DRS-style rebalancer, affinity and anti-affinity rules.
+
+### Phase 6: guest features
+* UEFI (OVMF), Secure Boot and vTPM.
+* Per-guest firewall through libvirt `nwfilter`.
+* PCI/GPU and USB passthrough; vGPU profiles.
+* An image library that downloads and verifies distro cloud images into a pool or Proxmox
+  storage; OVA/VMDK/VHDX import.
+* Serial console in the browser (xterm over `virsh console`).
+
+## Suggested improvements beyond KVM (ranked)
+
+1. **Encrypt secrets at rest.** SSH keys (KVM hosts, Docker hosts, Ansible), API tokens and TLS
+   keys are stored in plain text in PostgreSQL. Encrypt them with AES-256-GCM under a
+   `NEXUS_FORGE_SECRET_KEY` from the environment, with a one-time re-encryption on upgrade.
+2. **Versioned migrations.** Replace `prisma db push` with `prisma migrate deploy`. Nexus Forge
+   now refuses data-losing pushes by default (`PRISMA_ACCEPT_DATA_LOSS=false`) and runs a small
+   pre-schema migration step, but real migration files make every upgrade reviewable.
+3. **Pin guest host keys too.** The guest SSH runner (Ansible, app installs, terminal) accepts
+   any host key. Record the key on first contact, as the KVM provider does for hypervisors.
+4. **Tests in CI.** `npm test` in `backend/` runs the new provider unit tests; add it to the
+   release workflow, plus a libvirt job (`test:///default` driver, or nested KVM on a
+   self-hosted runner) that provisions and deletes a guest.
+5. **A public API.** Publish an OpenAPI description of the token-authenticated API, then an
+   OpenTofu/Terraform provider and an Ansible collection on top of it.
+6. **Observability.** A Prometheus `/metrics` endpoint (guests by state and provider, job
+   durations, host capacity, quota use) and ready-made Grafana dashboards, deployable with the
+   existing `prometheus-stack` app.
+7. **Power schedules.** Stop development VMs at night and on weekends (alongside the expiry
+   enforcer), with a per-team calendar.
+8. **More providers through the same contract.** Incus/LXD (VMs and system containers) is the
+   closest fit; VMware vSphere and Nutanix as import sources.

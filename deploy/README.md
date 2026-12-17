@@ -1,6 +1,6 @@
-# Nexus Forge (Nexus Forge)
+# Nexus Forge
 
-A self-service portal for Proxmox VE: users request virtual machines and applications from a
+A self-service private-cloud portal for Proxmox VE and KVM/libvirt hosts: users request virtual machines and applications from a
 catalog, approvers sign off, and Nexus Forge provisions them (cloud-init or Ansible), with
 ServiceNow, n8n, OIDC single sign-on and an AI assistant as options.
 
@@ -11,7 +11,10 @@ written by CI from the `development` branch. Source code, Dockerfile and design 
 ## Requirements
 
 * Docker Engine with the Compose plugin (2.24 or later)
-* A Proxmox VE host reachable from this machine (an API token is recommended)
+* At least one compute provider reachable from this machine:
+  * a Proxmox VE host (an API token is recommended), and/or
+  * a Linux KVM host with libvirt and `qemu-img`, reachable over SSH with a key (Admin → KVM hosts
+    runs a pre-flight check and pins the host key on first contact)
 
 ## Install
 
@@ -27,7 +30,7 @@ docker compose up -d
 ```
 
 Open `http://127.0.0.1:4100`, sign in as `admin` with `NEXUS_FORGE_ADMIN_PASSWORD` from `.env`, and
-connect Proxmox on the Settings page.
+connect Proxmox on the Settings page or add a KVM host under Admin → KVM hosts.
 
 ## Settings
 
@@ -55,3 +58,32 @@ docker compose up -d
 ```
 
 Each commit on `main` pins the images by digest, so `git pull` decides exactly what runs.
+
+## Upgrading from Forge (ForgeCloud)
+
+Nexus Forge is the new name of Forge. The rename changed the compose project, container, volume,
+image and environment variable names, so an existing Forge install moves over once, by hand. Run
+these from the directory of the old install:
+
+```bash
+# 1. Dump the old database (old container, user and database names), then stop the old stack.
+#    Its volume stays until you remove it, so you can go back.
+docker exec forge-db pg_dump -U ssp --no-owner proxmox_ssp > forge.sql
+docker compose down
+
+# 2. Take the new release files and carry the settings over, renaming FORGE_* to NEXUS_FORGE_*.
+git pull
+sed -i -E 's/^(ANSIBLE_(REMOVE_)?)FORGE_/\1NEXUS_FORGE_/; s/^FORGE_/NEXUS_FORGE_/' .env
+
+# 3. Start the new database, load the dump into it, then start Nexus Forge.
+docker compose up -d --wait db
+docker exec -i nexus-forge-db psql -q -U nexus nexus_forge < forge.sql
+docker compose up -d
+```
+
+On first start Nexus Forge converts the resource ownership and expiry keys to text (KVM guests
+are keyed by `kvm:<host>:<uuid>`) and renames the stored `ANSIBLE_FORGE_*` and `FORGE_PUBLIC_URL`
+settings. Things that also changed: outgoing webhooks send `X-Nexus-Forge-*` headers instead of
+`X-Forge-*`; the image is `ghcr.io/thrinadsanjay/nexus-forge`. Kubernetes labels (`forge.io/*`)
+and the k3s `managed-by=forge` marker stay as they are, so existing clusters keep working. When
+everything checks out, remove the old volume with `docker volume rm forge_forge-db`.

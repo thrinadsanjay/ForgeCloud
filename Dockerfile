@@ -15,7 +15,7 @@ WORKDIR /app
 
 USER root
 RUN apk add --no-cache ansible openssh-client sshpass python3 py3-yaml py3-passlib \
-    docker-cli docker-cli-compose git openssl curl \
+    docker-cli docker-cli-compose git openssl curl xorriso \
   && mkdir -p /app/ansible \
   && KARCH="$(uname -m)"; \
      case "$KARCH" in x86_64) KARCH=amd64 ;; aarch64) KARCH=arm64 ;; armv7l) KARCH=arm ;; *) KARCH=amd64 ;; esac; \

@@ -11,4 +11,4 @@ variables:
   - {key: JWT_SECRET, secret: true, required: true, length: null, generate: hex32, default: null, description: Session signing key}
   - {key: NEXUS_FORGE_ADMIN_PASSWORD, secret: true, required: true, length: null, generate: password, default: null, description: First administrator's password}
   - {key: NEXUS_FORGE_PUBLIC_URL, secret: false, required: false, length: null, generate: none, default: "", description: URL users open}
-host_requirements: [a Proxmox VE host reachable over HTTPS (port 8006)]
+host_requirements: [a Proxmox VE host reachable over HTTPS (port 8006), or a KVM/libvirt host reachable over SSH (port 22)]
