@@ -16,7 +16,7 @@ See `docker-compose.yml` and `.env.example`. Default UI: `http://localhost:4100`
 `development` holds the code; `main` holds only the release (`compose.yml`, `.env.example`,
 `README.md`, `LICENSE`), written by `.github/workflows/release.yml`:
 
-* every push to `development` runs `./build.sh --artifacts-only`, builds
+* every push to `development` runs `sh ./build.sh --artifacts-only`, builds
   `ghcr.io/thrinadsanjay/forgecloud-forge` (`:sha-<commit>`, `:edge`), then rewrites `main` from
   `deploy/` with the image pinned by digest;
 * a tag `vX.Y.Z` on `development` also tags the image `X.Y.Z` and `X.Y`.
