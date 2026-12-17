@@ -1,0 +1,14 @@
+# NexusOS handoff: the release job prints this with version and main_commit filled in.
+repository: https://github.com/thrinadsanjay/ForgeCloud
+compose: compose.yml
+services: [db, forge]
+ports:
+  - {name: web, port: 4100, variable: FORGE_PORT, default: 4100}
+health_url: http://127.0.0.1:4100/health
+volumes: [forge-db]
+variables:
+  - {key: DB_PASSWORD, secret: true, required: true, length: null, generate: hex32, default: null, description: PostgreSQL password}
+  - {key: JWT_SECRET, secret: true, required: true, length: null, generate: hex32, default: null, description: Session signing key}
+  - {key: FORGE_ADMIN_PASSWORD, secret: true, required: true, length: null, generate: password, default: null, description: First administrator's password}
+  - {key: FORGE_PUBLIC_URL, secret: false, required: false, length: null, generate: none, default: "", description: URL users open}
+host_requirements: [a Proxmox VE host reachable over HTTPS (port 8006)]

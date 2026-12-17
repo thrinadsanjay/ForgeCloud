@@ -7,7 +7,8 @@
 # the results (no Node spawn during `docker build`).
 #
 # Usage:
-#   ./build.sh
+#   ./build.sh                    # artifacts + image (docker compose build)
+#   ./build.sh --artifacts-only   # artifacts in .build/ only (CI)
 #   docker compose up -d
 #
 # Or: ./build.sh --up
@@ -16,7 +17,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 BUILD="$ROOT/.build"
-NODE_IMAGE=node:20-alpine
+NODE_IMAGE=node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
 APPARMOR_OPT="--security-opt apparmor=unconfined"
 
 docker_npm() {
@@ -56,6 +57,12 @@ docker_npm backend '
   cp -a node_modules /out/node_modules
   cp -a package.json package-lock.json /out/
 '
+
+if [ "${1:-}" = "--artifacts-only" ]; then
+  # CI builds and pushes the image itself (.github/workflows/release.yml).
+  echo "==> Done. Artifacts in .build/"
+  exit 0
+fi
 
 echo "==> Image: docker compose build"
 cd "$ROOT"
