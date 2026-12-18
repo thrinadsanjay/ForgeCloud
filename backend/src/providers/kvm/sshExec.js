@@ -176,20 +176,26 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
  * destroying it closes the channel.
  */
 export async function execStream(host, argv) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
   touch(host.id);
+  const release = hold(host.id, entry);
   const command = argvToCommand(argv);
   return new Promise((resolve, reject) => {
-    conn.exec(command, (err, ch) => {
-      if (err) return reject(err);
+    entry.conn.exec(command, (err, ch) => {
+      if (err) {
+        release();
+        return reject(err);
+      }
       const out = new PassThrough();
       let stderr = "";
-      let exitCode = null;
+      let exit = null;
       ch.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
-      ch.on("exit", (code) => { exitCode = code; });
+      ch.on("exit", (code, signal) => { exit = { code, signal }; });
       ch.on("close", () => {
-        if (exitCode && exitCode !== 0) out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || `exit ${exitCode}`));
-        else out.end();
+        release();
+        if (exit?.code === 0) out.end();
+        else if (!exit) out.destroy(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
+        else out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || (exit.code == null ? `killed by ${exit.signal}` : `exit ${exit.code}`)));
       });
       ch.on("data", (d) => { if (!out.write(d)) { ch.pause(); out.once("drain", () => ch.resume()); } });
       out.on("close", () => { try { ch.close(); } catch (_) { /* gone */ } });
