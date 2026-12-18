@@ -18,6 +18,7 @@ import { useToast } from "../components/ToastProvider.jsx";
 import EmptyState from "../components/EmptyState.jsx";
 import Toggle from "../components/Toggle.jsx";
 import TextFileInput from "../components/TextFileInput.jsx";
+import EvacuateModal from "../components/EvacuateModal.jsx";
 
 // Admin → Infrastructure → KVM hosts. Plain KVM/QEMU machines managed with
 // libvirt over SSH (no agent). Each host gets a pinned SSH host key, a
@@ -36,6 +37,7 @@ const emptyForm = () => ({
   backupDir: "",
   offsiteTargetId: "",
   enabled: true,
+  maintenance: false,
 });
 
 const errMsg = (e) => e.response?.data?.error || e.message;
@@ -155,6 +157,7 @@ export default function KvmHostsAdmin({ embedded = false }) {
   const [status, setStatus] = useState({}); // id -> { checking, ok, detail, checks, overview }
   const [templatesFor, setTemplatesFor] = useState(null);
   const [targets, setTargets] = useState([]);
+  const [evacuating, setEvacuating] = useState(null);
 
   const loadTargets = () => listBackupTargetsAdmin().then(setTargets).catch(() => setTargets([]));
 
@@ -190,6 +193,7 @@ export default function KvmHostsAdmin({ embedded = false }) {
       backupDir: h.backupDir || "",
       offsiteTargetId: h.offsiteTargetId || "",
       enabled: h.enabled !== false,
+      maintenance: h.maintenance === true,
     });
     setEditing(h);
   };
@@ -261,6 +265,24 @@ export default function KvmHostsAdmin({ embedded = false }) {
     }
   };
 
+  // Maintenance mode: the host takes no new guests, restores or migrations.
+  // Guests already on it keep running until they are evacuated.
+  const setMaintenance = async (h, on) => {
+    if (on && !(await confirm({
+      title: `Maintenance mode for ${h.name}`,
+      message: `${h.name} stops taking new guests, restores and migrations. Its guests keep running until you evacuate them to other hosts.`,
+      confirmLabel: "Enter maintenance",
+    }))) return;
+    try {
+      await updateKvmHostAdmin(h.id, { maintenance: on });
+      await load();
+      if (on) info("Maintenance mode on", `Evacuate ${h.name} to move its guests to other hosts.`);
+      else success("Maintenance mode off", `${h.name} takes new guests again.`);
+    } catch (err) {
+      toastError("Couldn't change maintenance mode", errMsg(err));
+    }
+  };
+
   const remove = async (h) => {
     if (!(await confirm({ title: "Remove KVM host", message: `Remove "${h.name}" from Nexus Forge? Its VMs keep running on the host but disappear from the portal.`, confirmLabel: "Remove", tone: "danger" }))) return;
     try {
@@ -320,6 +342,8 @@ export default function KvmHostsAdmin({ embedded = false }) {
                     <td>
                       <strong>{h.name}</strong>
                       {!h.enabled && <span className="badge badge-neutral" style={{ marginLeft: 8 }}>Disabled</span>}
+                      {h.maintenance && <span className="badge badge-warn" style={{ marginLeft: 8 }} data-testid="maintenance-badge">Maintenance</span>}
+                      {h.evacuation === "running" && <span className="badge badge-neutral" style={{ marginLeft: 8 }}>Evacuating…</span>}
                       <div className="muted mono" style={{ fontSize: 11.5 }}>{h.libvirtUri}</div>
                     </td>
                     <td className="mono" style={{ fontSize: 12 }}>{h.sshUser}@{h.address}:{h.port}</td>
@@ -362,6 +386,14 @@ export default function KvmHostsAdmin({ embedded = false }) {
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => check(h)} disabled={!h.hostKeySha256}>Check host</button>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTemplatesFor(h)} disabled={!h.hostKeySha256}>Templates</button>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(h)}>Edit</button>
+                        {h.maintenance ? (
+                          <>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEvacuating(h)} disabled={!h.hostKeySha256}>Evacuate…</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMaintenance(h, false)} disabled={h.evacuation === "running"}>End maintenance</button>
+                          </>
+                        ) : (
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMaintenance(h, true)}>Maintenance</button>
+                        )}
                         {h.hostKeySha256 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => forgetKey(h)}>Forget key</button>}
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => remove(h)}>Remove</button>
                       </div>
@@ -375,6 +407,8 @@ export default function KvmHostsAdmin({ embedded = false }) {
       )}
 
       {!loading && <BackupTargetsSection targets={targets} onChanged={load} />}
+
+      {evacuating && <EvacuateModal host={evacuating} onClose={() => { setEvacuating(null); load(); }} onChanged={load} />}
 
       {templatesFor && <TemplatesPanel host={templatesFor} onClose={() => { setTemplatesFor(null); load(); }} />}
 
@@ -460,6 +494,9 @@ export default function KvmHostsAdmin({ embedded = false }) {
                 </div>
               </div>
               <Toggle variant="ok" checked={form.enabled} onChange={(v) => setForm((f) => ({ ...f, enabled: v }))} label="Enabled" description="Disabled hosts and their templates are hidden from users." />
+              {editing !== "new" && (
+                <Toggle checked={form.maintenance} onChange={(v) => setForm((f) => ({ ...f, maintenance: v }))} label="Maintenance mode" description="No new guests, restores or migrations onto this host. Its guests keep running until you evacuate them." />
+              )}
               <div className="modal-footer" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
                 <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>

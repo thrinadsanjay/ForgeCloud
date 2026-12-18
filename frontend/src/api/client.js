@@ -414,6 +414,13 @@ export const testKvmHostAdmin = (id, acceptFingerprint) =>
   api.post(`/admin/kvm-hosts/${id}/test`, acceptFingerprint ? { acceptFingerprint } : {}, { timeout: 30000 }).then((r) => r.data);
 export const forgetKvmHostKeyAdmin = (id) => api.post(`/admin/kvm-hosts/${id}/forget-key`).then((r) => r.data);
 export const checkKvmHostAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/check`, { timeout: 60000 }).then((r) => r.data);
+// Maintenance mode: move every guest off a host.
+export const planKvmEvacuation = (id, target) =>
+  api.get(`/admin/kvm-hosts/${id}/evacuation/plan`, { params: { target: target || undefined }, timeout: 60000 }).then((r) => r.data);
+export const getKvmEvacuation = (id) => api.get(`/admin/kvm-hosts/${id}/evacuation`).then((r) => r.data.evacuation);
+export const startKvmEvacuation = (id, targetHostId) =>
+  api.post(`/admin/kvm-hosts/${id}/evacuate`, { targetHostId: targetHostId || "" }, { timeout: 60000 }).then((r) => r.data.evacuation);
+export const stopKvmEvacuation = (id) => api.post(`/admin/kvm-hosts/${id}/evacuation/stop`).then((r) => r.data.evacuation);
 export const getKvmHostOverviewAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/overview`, { timeout: 60000 }).then((r) => r.data);
 // Off-site backup targets (S3-compatible buckets for KVM backup copies).
 export const listBackupTargetsAdmin = () => api.get("/admin/backup-targets").then((r) => r.data);
