@@ -240,7 +240,11 @@ export function watchIdle(stream, idleMs, label) {
     t = setTimeout(() => stream.destroy(new Error(`Stalled: no data for ${idleMs / 1000}s while reading ${label}`)), idleMs);
   };
   arm();
+  // Watching must not start the flow: data read before the consumer attaches
+  // (it may still be opening a channel) would be lost.
+  const wasFlowing = stream.readableFlowing === true;
   stream.on("data", arm);
+  if (!wasFlowing) stream.pause();
   const stop = () => clearTimeout(t);
   stream.once("close", stop);
   stream.once("end", stop);
