@@ -4,7 +4,9 @@ import { fileURLToPath } from "url";
 import { prisma } from "../db/client.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, "..", "..", "data");
+// Legacy JSON stores from pre-database versions. Never committed; point NEXUS_FORGE_IMPORT_DIR
+// at a copy of the old backend/data directory to import it once into an empty database.
+const DATA_DIR = process.env.NEXUS_FORGE_IMPORT_DIR || path.join(__dirname, "..", "..", "data");
 
 function readJson(file, fallback) {
   const p = path.join(DATA_DIR, file);

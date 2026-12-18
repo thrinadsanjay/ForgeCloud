@@ -24,10 +24,10 @@ export default function DeploymentDeepLinkListener() {
       }
       navigate("/deployments");
     };
-    window.addEventListener("forge:open-deployment-monitor", onOpen);
+    window.addEventListener("nexus-forge:open-deployment-monitor", onOpen);
     window.addEventListener("ssp:open-deployment-monitor", onOpen);
     return () => {
-      window.removeEventListener("forge:open-deployment-monitor", onOpen);
+      window.removeEventListener("nexus-forge:open-deployment-monitor", onOpen);
       window.removeEventListener("ssp:open-deployment-monitor", onOpen);
     };
   }, [navigate, canReviewDeployments]);

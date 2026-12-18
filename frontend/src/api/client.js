@@ -4,7 +4,7 @@ const api = axios.create({ baseURL: "/api" });
 
 // Attach JWT from localStorage on every request.
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("forge_token") || localStorage.getItem("ssp_token");
+  const token = localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -14,7 +14,7 @@ api.interceptors.response.use(
   (r) => r,
   (err) => {
     if (err.response?.status === 401) {
-      localStorage.removeItem("forge_token");
+      localStorage.removeItem("nexus_forge_token");
       localStorage.removeItem("ssp_token");
       if (!window.location.pathname.startsWith("/login")) {
         window.location.href = "/login";
@@ -66,7 +66,7 @@ export const downloadAnsibleContentTemplate = async () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "forge-ansible-content-template.tar.gz";
+  a.download = "nexus-forge-ansible-content-template.tar.gz";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -167,7 +167,7 @@ export const sendChatMessage = (p) => api.post("/chat", p).then((r) => r.data);
 
 /** SSE chat turn — progressive `delta` events, then a final `done` payload. */
 export async function streamChatMessage(payload, { onStatus, onDelta, signal } = {}) {
-  const token = localStorage.getItem("forge_token") || localStorage.getItem("ssp_token");
+  const token = localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token");
   const res = await fetch("/api/chat/stream", {
     method: "POST",
     headers: {
@@ -180,7 +180,7 @@ export async function streamChatMessage(payload, { onStatus, onDelta, signal } =
   });
 
   if (res.status === 401) {
-    localStorage.removeItem("forge_token");
+    localStorage.removeItem("nexus_forge_token");
     localStorage.removeItem("ssp_token");
     if (!window.location.pathname.startsWith("/login")) {
       window.location.href = "/login";
@@ -307,6 +307,13 @@ export const deleteBackupConfig = (type, vmid) =>
   api.delete(`/resources/${type}/${vmid}/backup`).then((r) => r.data);
 export const runBackupNow = (type, vmid, cfg) =>
   api.post(`/resources/${type}/${vmid}/backup/run`, cfg).then((r) => r.data);
+// Backup sets (KVM): list, delete, restore as a new guest or over this one.
+export const listBackupSets = (type, vmid) =>
+  api.get(`/resources/${type}/${vmid}/backups`).then((r) => r.data);
+export const deleteBackupSet = (type, vmid, id) =>
+  api.delete(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}`).then((r) => r.data);
+export const restoreBackupSet = (type, vmid, id, body) =>
+  api.post(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}/restore`, body, { timeout: 30 * 60 * 1000 }).then((r) => r.data);
 
 // --- Tags ---
 export const setResourceTags = (type, vmid, tags) =>
@@ -342,6 +349,48 @@ export const getK3sStatus = () =>
   api.get("/infra/status/k3s", { timeout: 10000 }).then((r) => r.data);
 export const getDockerStatus = () =>
   api.get("/infra/status/docker", { timeout: 20000 }).then((r) => r.data);
+export const getKvmStatus = () =>
+  api.get("/infra/status/kvm", { timeout: 20000 }).then((r) => r.data);
+
+/**
+ * VM compute health across providers: usable when Proxmox or any KVM host is
+ * reachable. Providers that are not configured are left out of the message.
+ */
+export const getComputeStatus = async () => {
+  const [pve, kvm] = await Promise.all([
+    getProxmoxStatus().catch((e) => ({ ok: false, configured: true, message: "Proxmox is down or unreachable", error: e.message })),
+    getKvmStatus().catch((e) => ({ ok: false, configured: true, message: "KVM hosts are down or unreachable", error: e.message })),
+  ]);
+  const parts = [pve, kvm].filter((p) => p.configured !== false);
+  const ok = parts.some((p) => p.ok);
+  return {
+    ok,
+    configured: parts.length > 0,
+    message: ok
+      ? parts.filter((p) => p.ok).map((p) => p.message).join(" · ")
+      : (parts.map((p) => p.message).join(" · ") || "No compute provider is configured (Proxmox or KVM)"),
+    error: ok ? "" : parts.map((p) => p.error).filter(Boolean).join(" · "),
+    providers: { proxmox: pve, kvm },
+  };
+};
+
+// --- KVM hosts (admin) ---
+export const listKvmHostsAdmin = () => api.get("/admin/kvm-hosts").then((r) => r.data);
+export const createKvmHostAdmin = (p) => api.post("/admin/kvm-hosts", p).then((r) => r.data);
+export const updateKvmHostAdmin = (id, p) => api.put(`/admin/kvm-hosts/${id}`, p).then((r) => r.data);
+export const deleteKvmHostAdmin = (id) => api.delete(`/admin/kvm-hosts/${id}`).then((r) => r.data);
+export const testKvmHostAdmin = (id, acceptFingerprint) =>
+  api.post(`/admin/kvm-hosts/${id}/test`, acceptFingerprint ? { acceptFingerprint } : {}, { timeout: 30000 }).then((r) => r.data);
+export const forgetKvmHostKeyAdmin = (id) => api.post(`/admin/kvm-hosts/${id}/forget-key`).then((r) => r.data);
+export const checkKvmHostAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/check`, { timeout: 60000 }).then((r) => r.data);
+export const getKvmHostOverviewAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/overview`, { timeout: 60000 }).then((r) => r.data);
+export const listKvmTemplatesAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/templates`, { timeout: 30000 }).then((r) => r.data);
+export const setKvmTemplateAdmin = (id, volume, meta) =>
+  api.put(`/admin/kvm-hosts/${id}/templates/${encodeURIComponent(volume)}`, meta).then((r) => r.data);
+
+/** One-time ticket for the noVNC console (/ws/console). */
+export const openResourceConsole = (type, vmid) =>
+  api.post(`/resources/${type}/${vmid}/console`, {}, { timeout: 20000 }).then((r) => r.data);
 export const testServiceNowConnection = () => api.post("/settings/servicenow/test", {}, { timeout: 8000 }).then((r) => r.data);
 export const testN8nWebhook = () => api.post("/settings/n8n/test", {}, { timeout: 8000 }).then((r) => r.data);
 export const testIpamConnection = () => api.post("/settings/ipam/test", {}, { timeout: 8000 }).then((r) => r.data);

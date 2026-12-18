@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts Forge backend and frontend in the background, detached from this shell.
+# Starts Nexus Forge backend and frontend in the background, detached from this shell.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -34,6 +34,6 @@ echo "Starting frontend on :5273..."
 nohup bash -c 'cd frontend && npm run dev' > logs/frontend.log 2>&1 &
 echo $! > logs/frontend.pid
 
-echo "Forge running detached. Backend :4100  Frontend :5273"
+echo "Nexus Forge running detached. Backend :4100  Frontend :5273"
 echo "Logs: logs/backend.log  logs/frontend.log"
 echo "Stop: kill \$(cat logs/backend.pid) \$(cat logs/frontend.pid)"

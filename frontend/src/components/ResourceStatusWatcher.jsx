@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { getResources } from "../api/client.js";
 import { useToast } from "./ToastProvider.jsx";
 import { enqueueToastDigest } from "../lib/toastDigest.js";
+import { resourceLabel } from "../lib/resourceId.js";
 
 const POLL_MS = 12000;
 const SUPPRESS_MS = 90_000;
@@ -27,11 +28,11 @@ export default function ResourceStatusWatcher() {
       const ms = Number(ev.detail?.ms);
       pauseUntil.current = Date.now() + (Number.isFinite(ms) && ms > 0 ? ms : 90_000);
     };
-    window.addEventListener("forge:resource-action", onAction);
-    window.addEventListener("forge:pause-resource-watch", onPause);
+    window.addEventListener("nexus-forge:resource-action", onAction);
+    window.addEventListener("nexus-forge:pause-resource-watch", onPause);
     return () => {
-      window.removeEventListener("forge:resource-action", onAction);
-      window.removeEventListener("forge:pause-resource-watch", onPause);
+      window.removeEventListener("nexus-forge:resource-action", onAction);
+      window.removeEventListener("nexus-forge:pause-resource-watch", onPause);
     };
   }, []);
 
@@ -64,7 +65,7 @@ export default function ResourceStatusWatcher() {
         for (const r of rows) {
           next.set(r.vmid, {
             status: (r.status || "").toLowerCase(),
-            name: r.name || `VMID ${r.vmid}`,
+            name: r.name || resourceLabel(r.vmid),
             type: r.type === "container" ? "Container" : "VM",
           });
         }
@@ -112,7 +113,7 @@ export default function ResourceStatusWatcher() {
               if (next.has(vmid)) continue;
               const until = suppressUntil.current.get(vmid) || 0;
               if (Date.now() < until) continue;
-              digest("warn", `${before.type} ${before.name} removed`, `${before.type} ${before.name} (VMID ${vmid}) is no longer in inventory.`);
+              digest("warn", `${before.type} ${before.name} removed`, `${before.type} ${before.name} (${resourceLabel(vmid)}) is no longer in inventory.`);
             }
             prev.current = next;
           }

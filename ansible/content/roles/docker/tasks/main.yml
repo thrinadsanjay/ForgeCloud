@@ -20,9 +20,9 @@
     state: present
 
 - name: Add service user to docker group
-  when: forge_service_user is defined and forge_service_user | length > 0
+  when: nexus_forge_service_user is defined and nexus_forge_service_user | length > 0
   ansible.builtin.user:
-    name: "{{ forge_service_user }}"
+    name: "{{ nexus_forge_service_user }}"
     groups: docker
     append: true
 

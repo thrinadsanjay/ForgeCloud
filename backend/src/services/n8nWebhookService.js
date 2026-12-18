@@ -70,10 +70,10 @@ export async function emitWebhook(event, payload = {}, { force = false } = {}) {
   const secret = (process.env.N8N_WEBHOOK_SECRET || "").trim();
   const headers = {
     "Content-Type": "application/json",
-    "X-Forge-Event": event,
+    "X-Nexus-Forge-Event": event,
   };
   const sig = signBody(body, secret);
-  if (sig) headers["X-Forge-Signature"] = `sha256=${sig}`;
+  if (sig) headers["X-Nexus-Forge-Signature"] = `sha256=${sig}`;
 
   try {
     const res = await axios.post(url, body, {
@@ -113,7 +113,7 @@ export async function testWebhook() {
   if (!url) throw new Error("n8n webhook URL is not configured");
   const result = await emitWebhook("request.submitted", {
     test: true,
-    message: "Forge connectivity test from Settings",
+    message: "Nexus Forge connectivity test from Settings",
   }, { force: true });
   if (!result.ok && !result.skipped) {
     throw new Error(result.error || `Webhook returned HTTP ${result.status}`);

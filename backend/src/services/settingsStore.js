@@ -32,7 +32,7 @@ export const SETTING_GROUPS = [
         showWhen: { key: "PROXMOX_USE_API_TOKEN", equalsAny: ["false", false, "", null, undefined] } },
       { key: "PROXMOX_PASSWORD", label: "Password", type: "text", secret: true,
         showWhen: { key: "PROXMOX_USE_API_TOKEN", equalsAny: ["false", false, "", null, undefined] } },
-      { key: "PROXMOX_TOKEN_ID", label: "API token ID", type: "text", placeholder: "root@pam!forge-portal",
+      { key: "PROXMOX_TOKEN_ID", label: "API token ID", type: "text", placeholder: "root@pam!nexus-forge-portal",
         showWhen: { key: "PROXMOX_USE_API_TOKEN", equalsAny: ["true", true] } },
       { key: "PROXMOX_TOKEN_SECRET", label: "API token secret", type: "text", secret: true,
         showWhen: { key: "PROXMOX_USE_API_TOKEN", equalsAny: ["true", true] } },
@@ -63,15 +63,15 @@ export const SETTING_GROUPS = [
   },
   {
     id: "ansible",
-    title: "Ansible (Forge controller)",
-    note: "When enabled, Forge runs the in-image Ansible initial_setup role over SSH after the guest gets an IP. Windows guests are not supported yet.",
+    title: "Ansible (Nexus Forge controller)",
+    note: "When enabled, Nexus Forge runs the in-image Ansible initial_setup role over SSH after the guest gets an IP. Windows guests are not supported yet.",
     live: true,
     fields: [
       { key: "ANSIBLE_ENABLED", label: "Enable Ansible guest setup", type: "bool", default: "false" },
       { key: "ANSIBLE_BOOTSTRAP_CLOUDINIT", label: "Bootstrap service account via minimal cloud-init", type: "bool", default: "true",
-        hint: "Required when Ansible is enabled — creates the forge user + SSH key on first boot. Ignored off while Ansible is on.",
+        hint: "Required when Ansible is enabled — creates the nexus-forge user + SSH key on first boot. Ignored off while Ansible is on.",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
-      { key: "ANSIBLE_SERVICE_USER", label: "Service account username", type: "text", placeholder: "forge", default: "forge",
+      { key: "ANSIBLE_SERVICE_USER", label: "Service account username", type: "text", placeholder: "nexus-forge", default: "nexus-forge",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
       { key: "ANSIBLE_SERVICE_PASSWORD", label: "Service account password (optional)", type: "text", secret: true,
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
@@ -80,20 +80,20 @@ export const SETTING_GROUPS = [
         hint: "One line: type + key (+ optional comment). Used in guest authorized_keys.",
         fileAccept: ".pub,.pem,text/plain", fileLabel: "Upload public key",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
-      { key: "ANSIBLE_FORGE_PUBLIC_KEY", label: "Forge deploy public key", type: "text",
-        placeholder: "ssh-ed25519 AAAA… forge-deploy",
+      { key: "ANSIBLE_NEXUS_FORGE_PUBLIC_KEY", label: "Nexus Forge deploy public key", type: "text",
+        placeholder: "ssh-ed25519 AAAA… nexus-forge-deploy",
         hint: "Must match the private key below. Injected into the guest by cloud-init.",
         fileAccept: ".pub,.pem,text/plain", fileLabel: "Upload public key",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
-      { key: "ANSIBLE_FORGE_PRIVATE_KEY", label: "Forge deploy private key", type: "textarea", secret: true,
+      { key: "ANSIBLE_NEXUS_FORGE_PRIVATE_KEY", label: "Nexus Forge deploy private key", type: "textarea", secret: true,
         placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----",
         hint: "Paste the full private key including BEGIN/END lines. Pair with the public key above.",
         fileAccept: ".pem,.key,text/plain", fileLabel: "Upload private key",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
-      { key: "ANSIBLE_REMOVE_FORGE_KEY", label: "Remove Forge deploy key after successful setup", type: "bool", default: "true",
+      { key: "ANSIBLE_REMOVE_NEXUS_FORGE_KEY", label: "Remove Nexus Forge deploy key after successful setup", type: "bool", default: "true",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
       { key: "ANSIBLE_CONTENT_GIT_URL", label: "Custom content git URL", type: "text",
-        placeholder: "https://github.com/org/forge-ansible-content.git",
+        placeholder: "https://github.com/org/nexus-forge-ansible-content.git",
         hint: "Optional overlay — does not replace bundled stacks. Sync onboards catalog.yaml as Custom blueprints.",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
       { key: "ANSIBLE_CONTENT_GIT_BRANCH", label: "Content git branch", type: "text", default: "main",
@@ -101,8 +101,8 @@ export const SETTING_GROUPS = [
       { key: "ANSIBLE_CONTENT_GIT_TOKEN", label: "Content git token (optional)", type: "text", secret: true,
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
       { key: "ANSIBLE_CONTENT_MOUNT_PATH", label: "Custom content mount path", type: "text",
-        placeholder: "/data/forge-ansible-custom",
-        hint: "Path inside the Forge container with catalog.yaml + playbooks/roles. Used as overlay when present (preferred over git cache).",
+        placeholder: "/data/nexus-forge-ansible-custom",
+        hint: "Path inside the Nexus Forge container with catalog.yaml + playbooks/roles. Used as overlay when present (preferred over git cache).",
         showWhen: { key: "ANSIBLE_ENABLED", isTrue: true } },
       { key: "ANSIBLE_CONTENT_PIN", label: "Custom content pin", type: "text", default: "bundled",
         hint: "Git commit of the overlay cache, or bundled when no custom git source.",
@@ -169,7 +169,7 @@ export const SETTING_GROUPS = [
     live: true,
     fields: [
       { key: "SERVICENOW_INSTANCE_URL", label: "Instance URL", type: "text", placeholder: "https://yourcompany.service-now.com" },
-      { key: "SERVICENOW_USERNAME", label: "Username", type: "text", placeholder: "forge.integration" },
+      { key: "SERVICENOW_USERNAME", label: "Username", type: "text", placeholder: "nexus-forge.integration" },
       { key: "SERVICENOW_PASSWORD", label: "Password", type: "text", secret: true },
       { key: "SERVICENOW_VERIFY_TLS", label: "Verify TLS certificate", type: "bool" },
       { key: "SERVICENOW_HTTP_TIMEOUT_MS", label: "HTTP timeout (ms)", type: "number", placeholder: "15000" },
@@ -211,7 +211,7 @@ export const SETTING_GROUPS = [
     live: true,
     fields: [
       { key: "N8N_WEBHOOK_ENABLED", label: "Send lifecycle webhooks", type: "bool" },
-      { key: "N8N_WEBHOOK_URL", label: "Webhook URL", type: "text", placeholder: "https://n8n.internal/webhook/forge-provision",
+      { key: "N8N_WEBHOOK_URL", label: "Webhook URL", type: "text", placeholder: "https://n8n.internal/webhook/nexus-forge-provision",
         showWhen: { key: "N8N_WEBHOOK_ENABLED", isTrue: true } },
       { key: "N8N_WEBHOOK_SECRET", label: "Webhook signing secret", type: "text", secret: true,
         showWhen: { key: "N8N_WEBHOOK_ENABLED", isTrue: true } },
@@ -224,18 +224,18 @@ export const SETTING_GROUPS = [
   {
     id: "ipam",
     title: "IPAM (IP Address Management)",
-    note: "Optional. When configured, Forge can reserve static IPs later. Until then (and whenever IPAM is not linked), guests use DHCP on the selected network.",
+    note: "Optional. When configured, Nexus Forge can reserve static IPs later. Until then (and whenever IPAM is not linked), guests use DHCP on the selected network.",
     live: true,
     fields: [
       { key: "IPAM_URL", label: "API base URL", type: "text", placeholder: "https://ipam.internal/api/v2" },
-      { key: "IPAM_USERNAME", label: "Username / App ID", type: "text", placeholder: "forge" },
+      { key: "IPAM_USERNAME", label: "Username / App ID", type: "text", placeholder: "nexus-forge" },
       { key: "IPAM_API_TOKEN", label: "API token / key", type: "text", secret: true },
       { key: "IPAM_VERIFY_TLS", label: "Verify TLS certificate", type: "bool" },
     ],
   },
   {
     id: "ai",
-    title: "AI assistant (Forge Assist)",
+    title: "AI assistant (Nexus Forge Assist)",
     note: "Free Gemini tier works for testing. Get a key at aistudio.google.com/apikey — not a Cursor (crsr_) key.",
     live: true,
     fields: [
@@ -409,11 +409,11 @@ function readOverrides() {
 }
 
 function normalizeAnsibleSshOverrides(target) {
-  if (target.ANSIBLE_FORGE_PRIVATE_KEY != null && String(target.ANSIBLE_FORGE_PRIVATE_KEY).trim()) {
-    target.ANSIBLE_FORGE_PRIVATE_KEY = normalizeSshPrivateKey(target.ANSIBLE_FORGE_PRIVATE_KEY);
+  if (target.ANSIBLE_NEXUS_FORGE_PRIVATE_KEY != null && String(target.ANSIBLE_NEXUS_FORGE_PRIVATE_KEY).trim()) {
+    target.ANSIBLE_NEXUS_FORGE_PRIVATE_KEY = normalizeSshPrivateKey(target.ANSIBLE_NEXUS_FORGE_PRIVATE_KEY);
   }
-  if (target.ANSIBLE_FORGE_PUBLIC_KEY != null && String(target.ANSIBLE_FORGE_PUBLIC_KEY).trim()) {
-    target.ANSIBLE_FORGE_PUBLIC_KEY = normalizeSshPublicKey(target.ANSIBLE_FORGE_PUBLIC_KEY);
+  if (target.ANSIBLE_NEXUS_FORGE_PUBLIC_KEY != null && String(target.ANSIBLE_NEXUS_FORGE_PUBLIC_KEY).trim()) {
+    target.ANSIBLE_NEXUS_FORGE_PUBLIC_KEY = normalizeSshPublicKey(target.ANSIBLE_NEXUS_FORGE_PUBLIC_KEY);
   }
   if (target.ANSIBLE_ADMIN_PUBKEY != null && String(target.ANSIBLE_ADMIN_PUBKEY).trim()) {
     target.ANSIBLE_ADMIN_PUBKEY = normalizeSshPublicKey(target.ANSIBLE_ADMIN_PUBKEY);
@@ -520,7 +520,7 @@ export function updateSettings(patch = {}) {
     if (field.secret) {
       if (value == null || String(value).trim() === "") continue;
       let next = String(value).trim();
-      if (key === "ANSIBLE_FORGE_PRIVATE_KEY") next = normalizeSshPrivateKey(next);
+      if (key === "ANSIBLE_NEXUS_FORGE_PRIVATE_KEY") next = normalizeSshPrivateKey(next);
       overrides[key] = next;
       continue;
     }
@@ -535,7 +535,7 @@ export function updateSettings(patch = {}) {
     }
     // Auth method select writes "true"/"false" into PROXMOX_USE_API_TOKEN
     let next = value == null ? "" : String(value);
-    if (key === "ANSIBLE_FORGE_PUBLIC_KEY" || key === "ANSIBLE_ADMIN_PUBKEY") {
+    if (key === "ANSIBLE_NEXUS_FORGE_PUBLIC_KEY" || key === "ANSIBLE_ADMIN_PUBKEY") {
       next = normalizeSshPublicKey(next);
     }
     overrides[key] = next;

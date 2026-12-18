@@ -80,7 +80,7 @@ function SshTerminal({ vmid, ip, hostname, credentials, onClose }) {
     const { cols, rows } = term;
     // The proxy resolves the IP from the VMID server-side and authorizes the
     // connection against the JWT — the browser never dictates the target host.
-    const token = localStorage.getItem("forge_token") || localStorage.getItem("ssp_token") || "";
+    const token = localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token") || "";
     const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${wsProto}//${window.location.host}/ws/ssh?vmid=${encodeURIComponent(vmid)}&token=${encodeURIComponent(token)}&cols=${cols}&rows=${rows}`;
     const ws = new WebSocket(wsUrl);
@@ -121,7 +121,7 @@ function SshTerminal({ vmid, ip, hostname, credentials, onClose }) {
     ws.onerror = () => {
       if (disposed) return;
       term.writeln("\r\n\x1b[1;31mWebSocket error — could not reach /ws/ssh.\x1b[0m");
-      term.writeln("\x1b[33mOpen Forge at the backend URL (e.g. http://localhost:4100), not a stale Vite tab.\x1b[0m");
+      term.writeln("\x1b[33mOpen Nexus Forge at the backend URL (e.g. http://localhost:4100), not a stale Vite tab.\x1b[0m");
     };
 
     ws.onclose = (ev) => {

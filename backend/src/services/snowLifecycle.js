@@ -37,7 +37,7 @@ function buildDescription(request) {
     `Template: ${p.templateId || "—"}`,
     `Environment: ${p.environment || "—"}`,
     `Packages: ${(p.packages || []).join(", ") || "defaults only"}`,
-    `Forge Request ID: ${request.id}`,
+    `Nexus Forge Request ID: ${request.id}`,
   ];
   return lines.join("\n");
 }
@@ -67,7 +67,7 @@ export async function onRequestSubmitted(request) {
   if (existing) return existing;
 
   const { snowUser } = await resolvePortalUser(request.requestedBy);
-  const shortDescription = `Forge ${request.kind} request: ${targetLabel(request)}`;
+  const shortDescription = `Nexus Forge ${request.kind} request: ${targetLabel(request)}`;
   const catalogResult = await createCatalogRequest({
     shortDescription,
     description: buildDescription(request),
@@ -82,7 +82,7 @@ export async function onRequestSubmitted(request) {
   await addWorkNote({
     table: "sc_req_item",
     sysId: ticket.ritmSysId,
-    message: `Request submitted via Forge (request ${request.id})${snowUser ? ` by ${snowUser.name || snowUser.userName}` : ""}.`,
+    message: `Request submitted via Nexus Forge (request ${request.id})${snowUser ? ` by ${snowUser.name || snowUser.userName}` : ""}.`,
     mock: ticket.mock,
   }).catch((err) => console.warn(`[snow] work note on submit failed: ${err.message}`));
 
@@ -304,9 +304,9 @@ export async function onProvisioningFailed(job) {
   const { snowUser } = await resolvePortalUser(job.payload?.requestedBy || "");
 
   const incident = await createIncident({
-    shortDescription: `Forge provisioning failed: ${host}`,
+    shortDescription: `Nexus Forge provisioning failed: ${host}`,
     description: snowMessage,
-    callerId: job.payload?.requestedBy || "forge-portal",
+    callerId: job.payload?.requestedBy || "nexus-forge-portal",
     callerSysId: snowUser?.sysId || null,
     jobId: job.id,
     ritmSysId: ticket?.ritmSysId || null,

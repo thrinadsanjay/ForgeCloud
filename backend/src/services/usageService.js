@@ -2,18 +2,15 @@ import { groupsForUser, listGroups, getGroup } from "./groupStore.js";
 import { allOwners, listOwned } from "./ownershipStore.js";
 import { listUsers } from "./userStore.js";
 import { getCostRates } from "./settingsStore.js";
-import * as pve from "./proxmoxService.js";
+import { listAllGuests, toResourceId } from "../providers/index.js";
 
 async function guestIndex() {
   try {
-    const [vms, cts] = await Promise.all([
-      pve.listAllVms({}).catch(() => []),
-      pve.listAllContainers({}).catch(() => []),
-    ]);
+    const { vms, containers: cts } = await listAllGuests();
     const map = new Map();
     for (const g of [...vms, ...cts]) {
-      map.set(Number(g.vmid), {
-        vmid: Number(g.vmid),
+      map.set(String(g.vmid), {
+        vmid: toResourceId(g.vmid),
         name: g.name || `vm-${g.vmid}`,
         type: g.type || (g.maxdisk != null && g.cpus != null ? "qemu" : "lxc"),
         status: g.status || "unknown",
@@ -57,7 +54,7 @@ function resourceRow(vmid, owner, guest, rates) {
   const memoryGB = guest?.memoryGB || 0;
   const diskGB = guest?.diskGB || 0;
   return {
-    vmid: Number(vmid),
+    vmid: toResourceId(vmid),
     hostname: owner?.hostname || guest?.name || `vm-${vmid}`,
     ip: owner?.ip || null,
     status: guest?.status || "unknown",
@@ -106,7 +103,7 @@ export async function buildUsageReport() {
       });
     }
     const row = byUser.get(uname);
-    const guest = guests.get(Number(vmid));
+    const guest = guests.get(String(vmid));
     addResource(row.totals, guest || { cpu: 0, memoryGB: 0, diskGB: 0 }, rates);
     row.resources.push(resourceRow(vmid, owner, guest, rates));
   }
@@ -281,7 +278,7 @@ export async function listOwnedWithSpecs(username) {
   const guests = await guestIndex();
   const rates = getCostRates();
   return listOwned(username).map((o) => {
-    const guest = guests.get(Number(o.vmid));
+    const guest = guests.get(String(o.vmid));
     return resourceRow(o.vmid, o, guest, rates);
   });
 }

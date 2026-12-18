@@ -1,7 +1,7 @@
 import { Client } from "ssh2";
 import { verifyToken } from "../services/authService.js";
 import { getOwner } from "../services/ownershipStore.js";
-import { getGuestAgentIp, getResourceTags } from "../services/proxmoxService.js";
+import { hypervisorFor, toResourceId, resourceLabel } from "../providers/index.js";
 import { canSeeTags } from "../services/visibility.js";
 import { logAudit } from "../services/auditService.js";
 import { createPathWebSocketServer } from "./wsRouter.js";
@@ -61,7 +61,7 @@ export function attachTerminalWs(httpServer) {
       return;
     }
 
-    if (!vmid) {
+    if (!vmid || toResourceId(vmid) == null) {
       fail("Error: no VM specified");
       return;
     }
@@ -70,18 +70,20 @@ export function attachTerminalWs(httpServer) {
       try {
         // Authorize by tag: admins any VM; others only tagged for them/group.
         if (user.role !== "admin") {
-          const tags = await getResourceTags({ vmid: Number(vmid), type: "vm" }).catch(() => "");
+          const id = toResourceId(vmid);
+          const tags = await hypervisorFor(id).getResourceTags({ vmid: id, type: "vm" }).catch(() => "");
           if (!canSeeTags(tags, user)) {
-            logAudit({ actor: user, action: "vm.connect", target: `VMID ${vmid}`, status: "denied" });
+            logAudit({ actor: user, action: "vm.connect", target: resourceLabel(vmid), status: "denied" });
             fail("Error: you can only connect to VMs assigned to you or your group");
             return;
           }
         }
 
         // Resolve IP server-side from ownership / guest agent (never trust client IP).
-        const owner = getOwner(Number(vmid));
+        const id = toResourceId(vmid);
+        const owner = getOwner(id);
         let ip = owner?.ip || null;
-        if (!ip) ip = await getGuestAgentIp({ vmid: Number(vmid) }).catch(() => null);
+        if (!ip) ip = await hypervisorFor(id).getGuestAgentIp({ vmid: id }).catch(() => null);
         if (!ip) {
           fail("Error: no known IP address for this VM (DHCP lease not detected yet)");
           return;
@@ -162,7 +164,7 @@ export function attachTerminalWs(httpServer) {
         });
 
         ssh.on("error", (err) => {
-          console.warn(`[terminal] SSH to ${ip} (VMID ${vmid}) failed: ${err.message}`);
+          console.warn(`[terminal] SSH to ${ip} (${resourceLabel(vmid)}) failed: ${err.message}`);
           fail(`SSH error: ${err.message}`);
         });
 

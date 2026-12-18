@@ -31,7 +31,7 @@ export function parseDockerEndpoint(endpoint) {
 
 function writeTlsDir(host) {
   if (!host.tlsCa && !host.tlsCert && !host.tlsKey) return null;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-docker-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-forge-docker-"));
   if (host.tlsCa) fs.writeFileSync(path.join(dir, "ca.pem"), host.tlsCa, { mode: 0o600 });
   if (host.tlsCert) fs.writeFileSync(path.join(dir, "cert.pem"), host.tlsCert, { mode: 0o600 });
   if (host.tlsKey) fs.writeFileSync(path.join(dir, "key.pem"), host.tlsKey, { mode: 0o600 });
@@ -194,13 +194,13 @@ export function describeDockerConnectionError(error) {
     return "The client certificate and private key are invalid or do not match.";
   }
   if (code === "ECONNREFUSED") {
-    return "Connection refused. Confirm Docker is listening on this address/port and the firewall allows access from Forge.";
+    return "Connection refused. Confirm Docker is listening on this address/port and the firewall allows access from Nexus Forge.";
   }
   if (code === "EHOSTUNREACH" || code === "ENETUNREACH") {
-    return "Docker host is not reachable from the Forge container. Check routing and firewall rules.";
+    return "Docker host is not reachable from the Nexus Forge container. Check routing and firewall rules.";
   }
   if (code === "ENOTFOUND") {
-    return "Docker host name could not be resolved from the Forge container.";
+    return "Docker host name could not be resolved from the Nexus Forge container.";
   }
   if (code === "ETIMEDOUT" || /timed out/i.test(message)) {
     return "Connection timed out. Confirm the endpoint, routing, and firewall rules.";
@@ -482,7 +482,7 @@ export async function updateContainerEnv(host, containerId, envList) {
   }
 
   // Rename old container so we can reuse the name, then remove it after create succeeds.
-  const stashName = `${name}__forge_old_${Date.now().toString(36)}`;
+  const stashName = `${name}__nexus_forge_old_${Date.now().toString(36)}`;
   await engineRequest(
     host,
     "POST",
@@ -603,7 +603,7 @@ function runCmd(cmd, args, { cwd, env, onLine } = {}) {
 }
 
 async function prepareWorkdir({ source, onLine }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-compose-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-forge-compose-"));
   if (source?.type === "git") {
     const url = String(source.gitUrl || "").trim();
     if (!url) throw new Error("Git URL is required");

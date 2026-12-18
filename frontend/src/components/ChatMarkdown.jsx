@@ -1,5 +1,5 @@
 /**
- * Lightweight markdown for Forge Assist replies: **bold**, `code`,
+ * Lightweight markdown for Nexus Forge Assist replies: **bold**, `code`,
  * unordered/ordered lists, and paragraphs. Escapes HTML first.
  */
 function escapeHtml(s) {

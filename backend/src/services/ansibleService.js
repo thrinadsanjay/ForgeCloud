@@ -34,18 +34,18 @@ export function isAnsibleEnabled() {
 export function ansibleServiceConfig() {
   const enabled = isAnsibleEnabled();
   // When Ansible is on, always bootstrap the service account. A separate off
-  // switch left guests without `forge` and caused Permission denied on SSH.
+  // switch left guests without `nexus-forge` and caused Permission denied on SSH.
   const bootstrapCloudInit = enabled
     ? true
     : String(process.env.ANSIBLE_BOOTSTRAP_CLOUDINIT || "true") !== "false";
   return {
     enabled,
-    serviceUser: process.env.ANSIBLE_SERVICE_USER || "forge",
+    serviceUser: process.env.ANSIBLE_SERVICE_USER || "nexus-forge",
     servicePassword: process.env.ANSIBLE_SERVICE_PASSWORD || "",
     adminPubkey: normalizeSshPublicKey(process.env.ANSIBLE_ADMIN_PUBKEY || ""),
-    forgePrivateKey: normalizeSshPrivateKey(process.env.ANSIBLE_FORGE_PRIVATE_KEY || ""),
-    forgePublicKey: normalizeSshPublicKey(process.env.ANSIBLE_FORGE_PUBLIC_KEY || ""),
-    removeForgeKey: String(process.env.ANSIBLE_REMOVE_FORGE_KEY || "true") !== "false",
+    nexusForgePrivateKey: normalizeSshPrivateKey(process.env.ANSIBLE_NEXUS_FORGE_PRIVATE_KEY || ""),
+    nexusForgePublicKey: normalizeSshPublicKey(process.env.ANSIBLE_NEXUS_FORGE_PUBLIC_KEY || ""),
+    removeNexusForgeKey: String(process.env.ANSIBLE_REMOVE_NEXUS_FORGE_KEY || "true") !== "false",
     bootstrapCloudInit,
   };
 }
@@ -77,14 +77,14 @@ function runProcess(cmd, args, { cwd, env, timeoutMs = 600_000 } = {}) {
 }
 
 /**
- * Run the Forge initial_setup playbook against one guest.
+ * Run the Nexus Forge initial_setup playbook against one guest.
  *
  * @param {object} opts
  * @param {string} opts.host - guest IP
  * @param {number} [opts.port]
  * @param {string} opts.ansibleUser
  * @param {string} [opts.password] - SSH password (optional if key set)
- * @param {string} [opts.privateKeyPem] - Forge deploy private key
+ * @param {string} [opts.privateKeyPem] - Nexus Forge deploy private key
  * @param {object} opts.vars - role variables
  * @param {(line: string) => void} [opts.onOutput]
  */
@@ -106,10 +106,10 @@ export async function runInitialSetup({
     throw new Error(`Ansible playbook not found at ${playbook}`);
   });
 
-  const tmp = await fsPromises.mkdtemp(path.join(os.tmpdir(), "forge-ansible-"));
+  const tmp = await fsPromises.mkdtemp(path.join(os.tmpdir(), "nexus-forge-ansible-"));
   const inventoryPath = path.join(tmp, "hosts.ini");
   const varsPath = path.join(tmp, "vars.json");
-  const keyPath = path.join(tmp, "forge_deploy_key");
+  const keyPath = path.join(tmp, "nexus_forge_deploy_key");
 
   const inventory = [
     "[guests]",
@@ -173,7 +173,7 @@ export async function runInitialSetup({
 }
 
 /**
- * Try mapping password auth, then mapping user + Forge key, then service-account + Forge key.
+ * Try mapping password auth, then mapping user + Nexus Forge key, then service-account + Nexus Forge key.
  */
 export async function runInitialSetupWithFallback({
   host,
@@ -196,21 +196,21 @@ export async function runInitialSetupWithFallback({
   }
 
   // Many golden images disable password SSH; try the deploy key as the mapping user too.
-  if (mappingUser && cfg.forgePrivateKey) {
+  if (mappingUser && cfg.nexusForgePrivateKey) {
     attempts.push({
-      label: "mapping-user-forge-key",
+      label: "mapping-user-nexus-forge-key",
       ansibleUser: mappingUser,
       password: null,
-      privateKeyPem: cfg.forgePrivateKey,
+      privateKeyPem: cfg.nexusForgePrivateKey,
     });
   }
 
-  if (cfg.forgePrivateKey) {
+  if (cfg.nexusForgePrivateKey) {
     attempts.push({
-      label: "forge-service-key",
+      label: "nexus-forge-service-key",
       ansibleUser: cfg.serviceUser,
       password: cfg.servicePassword || null,
-      privateKeyPem: cfg.forgePrivateKey,
+      privateKeyPem: cfg.nexusForgePrivateKey,
     });
   }
 
@@ -219,7 +219,7 @@ export async function runInitialSetupWithFallback({
       ok: false,
       code: 2,
       stdout: "",
-      stderr: "No Ansible SSH credentials configured (mapping password or Forge deploy key).",
+      stderr: "No Ansible SSH credentials configured (mapping password or Nexus Forge deploy key).",
       attempt: null,
     };
   }
@@ -236,8 +236,8 @@ export async function runInitialSetupWithFallback({
       vars: {
         ...vars,
         service_account: cfg.serviceUser,
-        remove_forge_key: vars.remove_forge_key != null ? vars.remove_forge_key : cfg.removeForgeKey,
-        forge_pubkey: cfg.forgePublicKey || "",
+        remove_nexus_forge_key: vars.remove_nexus_forge_key != null ? vars.remove_nexus_forge_key : cfg.removeNexusForgeKey,
+        nexus_forge_pubkey: cfg.nexusForgePublicKey || "",
       },
       onOutput,
     });
@@ -252,7 +252,7 @@ export async function runInitialSetupWithFallback({
   if (looksLikeSshFailure) {
     const hint = [
       "Ansible could not SSH into the guest.",
-      "Ensure Admin → Automation → Ansible has a matching Forge public/private key pair,",
+      "Ensure Admin → Automation → Ansible has a matching Nexus Forge public/private key pair,",
       "and that bootstrap cloud-init can create the service account (template needs cloud-init).",
       "RHEL images often disable password login, so mapping root passwords alone are not enough.",
     ].join(" ");

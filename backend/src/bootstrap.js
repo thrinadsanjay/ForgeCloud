@@ -1,5 +1,6 @@
 import { connectDb } from "./db/client.js";
 import { syncSchema } from "./db/schemaSync.js";
+import { runPreSchemaMigrations } from "./db/preSchemaMigrations.js";
 import { hydrateSettings, applyToEnv, hydrateCostRates } from "./services/settingsStore.js";
 import { hydrateUsers, ensureAdminSeed } from "./services/userStore.js";
 import { hydratePats } from "./services/patStore.js";
@@ -17,6 +18,8 @@ import { hydrateAiCache } from "./services/aiOps.js";
 import { hydrateCatalog } from "./services/catalogService.js";
 import { hydrateServiceNowTickets } from "./services/servicenowTicketStore.js";
 import { hydrateDockerHosts } from "./services/dockerHostStore.js";
+import { hydrateKvmHosts } from "./providers/kvm/kvmHostStore.js";
+import { hydrateKvmBackupJobs } from "./services/kvmBackupScheduler.js";
 import { hydrateAppBlueprints, seedAppBlueprintsIfEmpty } from "./services/appCatalogService.js";
 import { seedDefaults } from "./scripts/seed-defaults.js";
 import { importJsonIfPresent } from "./scripts/migrate-json-to-db.js";
@@ -26,6 +29,7 @@ export async function bootstrap() {
     throw new Error("DATABASE_URL is required. Set it in backend/.env or docker-compose environment.");
   }
   await connectDb();
+  await runPreSchemaMigrations();
   syncSchema();
   await importJsonIfPresent();
   await seedDefaults();
@@ -49,6 +53,8 @@ export async function bootstrap() {
   await hydrateAiCache();
   await hydrateCatalog();
   await hydrateDockerHosts();
+  await hydrateKvmHosts();
+  await hydrateKvmBackupJobs();
   await hydrateAppBlueprints();
   await hydrateCostRates();
   applyToEnv();

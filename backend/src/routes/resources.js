@@ -1,14 +1,21 @@
 import { Router } from "express";
-import * as pve from "../services/proxmoxService.js";
+import { pve, hypervisorFor, listAllGuests, toResourceId, resourceLabel, capabilitiesFor, providerName } from "../providers/index.js";
+import { enabledKvmHosts } from "../providers/kvm/kvmHostStore.js";
 import { logAudit } from "../services/auditService.js";
 import { requireAuth } from "../middleware/auth.js";
-import { getOwner, removeOwner, allOwners, setOwnerIp } from "../services/ownershipStore.js";
-import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired } from "../services/expiryStore.js";
+import { getOwner, removeOwner, allOwners, setOwnerIp, setOwner } from "../services/ownershipStore.js";
+import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired, setDefaultExpiry } from "../services/expiryStore.js";
+import { listBackups as kvmListBackups, deleteBackup as kvmDeleteBackup, restoreBackup as kvmRestoreBackup, activity as kvmActivity, isBackupId } from "../providers/kvm/kvmBackup.js";
+import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, kvmBackupStatus } from "../services/kvmBackupScheduler.js";
+import { serverTimeZone } from "../services/backupSchedule.js";
+import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
+import { parseKvmRef } from "../providers/refs.js";
 import { canSeeTags } from "../services/visibility.js";
 import { parseTags, sanitizeTag, envTag } from "../services/tags.js";
 import { listJobs } from "../services/jobStore.js";
 import { submitProvisionRequest, resizeNeedsApproval, listProvisionRequests } from "../services/requestStore.js";
 import { canReviewDeployments } from "../constants/roles.js";
+import { issueConsoleTicket } from "../providers/consoleTickets.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -61,7 +68,7 @@ async function enrichOs(items) {
         r.os = osCache.get(r.vmid);
         return;
       }
-      const ostype = await pve
+      const ostype = await hypervisorFor(r.vmid)
         .getResourceOsType({ vmid: r.vmid, type: r.type })
         .catch(() => null);
       const os = prettyOs(ostype, r.type);
@@ -81,7 +88,7 @@ async function enrichIps(items) {
   await Promise.all(
     items.map(async (r) => {
       if (r.ip || r.type !== "vm" || r.status !== "running") return;
-      const ip = await pve.getGuestAgentIp({ vmid: r.vmid }).catch(() => null);
+      const ip = await hypervisorFor(r.vmid).getGuestAgentIp({ vmid: r.vmid }).catch(() => null);
       if (ip) {
         r.ip = ip;
         setOwnerIp(r.vmid, ip);
@@ -108,13 +115,13 @@ router.get("/dashboard", async (req, res) => {
   try {
     // Soft-fail when Proxmox is down — empty inventory after the HTTP timeout,
     // never leave the portal waiting on a TCP hang.
-    const [vmResult, ctResult] = await Promise.all([
-      pve.listAllVms({}).then((v) => ({ ok: true, list: v })).catch((e) => ({ ok: false, list: [], error: e.message })),
-      pve.listAllContainers({}).then((v) => ({ ok: true, list: v })).catch((e) => ({ ok: false, list: [], error: e.message })),
-    ]);
+    const guests = await listAllGuests();
+    const vmResult = { ok: !guests.errors.proxmox, error: guests.errors.proxmox };
+    const ctResult = vmResult;
 
-    const vms = filterByVisibility(vmResult.list, req.user);
-    const lxc = filterByVisibility(ctResult.list, req.user);
+    const vms = filterByVisibility(guests.vms, req.user);
+    const lxc = filterByVisibility(guests.containers, req.user);
+    const kvmVms = vms.filter((v) => v.provider === "kvm");
 
     const runningVms = vms.filter((v) => v.status === "running").length;
     const runningLxc = lxc.filter((c) => c.status === "running").length;
@@ -144,13 +151,15 @@ router.get("/dashboard", async (req, res) => {
         containers: lxc.length,
         running: runningVms + runningLxc,
         stopped: stoppedVms + stoppedLxc,
-        // Explicit Proxmox breakdown
+        // Breakdown (vm counts include KVM guests; kvm is the KVM share)
         vm: { total: vms.length, running: runningVms, stopped: stoppedVms },
+        kvm: { total: kvmVms.length, running: kvmVms.filter((v) => v.status === "running").length, hosts: enabledKvmHosts().length },
         lxc: { total: lxc.length, running: runningLxc, stopped: stoppedLxc },
       },
       node,
       proxmoxOk: vmResult.ok || ctResult.ok,
       proxmoxError: vmResult.ok || ctResult.ok ? null : (vmResult.error || ctResult.error || null),
+      kvmError: guests.errors.kvm || null,
     });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -160,14 +169,14 @@ router.get("/dashboard", async (req, res) => {
 // --- Inventory ---
 router.get("/resources", async (req, res) => {
   try {
-    const [vmResult, ctResult] = await Promise.all([
-      pve.listAllVms({}).then((v) => v).catch(() => []),
-      pve.listAllContainers({}).then((v) => v).catch(() => []),
-    ]);
-    const allVms = vmResult;
-    const allContainers = ctResult;
+    const guests = await listAllGuests();
+    const allVms = guests.vms;
+    const allContainers = guests.containers;
     const norm = (item, type) => ({
       vmid: item.vmid,
+      provider: item.provider || "proxmox",
+      hostId: item.hostId || null,
+      capabilities: capabilitiesFor(item.vmid),
       name: item.name,
       type,
       status: item.status,
@@ -186,7 +195,7 @@ router.get("/resources", async (req, res) => {
     const combined = [
       ...allVms.map((v) => norm(v, "vm")),
       ...allContainers.map((c) => norm(c, "container")),
-    ].filter((r) => Number.isFinite(Number(r.vmid)) && Number(r.vmid) > 0);
+    ].filter((r) => toResourceId(r.vmid) != null);
     // Only resolve OS for resources the caller can actually see, so non-admins
     // don't trigger config reads across the whole node.
     const visible = filterByVisibility(combined, req.user);
@@ -199,15 +208,16 @@ router.get("/resources", async (req, res) => {
 
 // --- Lifecycle actions ---
 // type = 'vm' | 'container', action = start|stop|shutdown|reboot|reset|delete
-// (reset = hard reset, VM-only — LXC has no equivalent Proxmox endpoint)
+// (reset = hard reset, VM-only — LXC has no equivalent Proxmox endpoint).
+// VM actions go to the guest's provider (Proxmox or KVM); containers are Proxmox-only.
 const ACTIONS = {
   vm: {
-    start: pve.startVm,
-    stop: pve.stopVm,
-    shutdown: pve.shutdownVm,
-    reboot: pve.rebootVm,
-    reset: pve.resetVm,
-    delete: pve.deleteVm,
+    start: (a) => hypervisorFor(a.vmid).startVm(a),
+    stop: (a) => hypervisorFor(a.vmid).stopVm(a),
+    shutdown: (a) => hypervisorFor(a.vmid).shutdownVm(a),
+    reboot: (a) => hypervisorFor(a.vmid).rebootVm(a),
+    reset: (a) => hypervisorFor(a.vmid).resetVm(a),
+    delete: (a) => hypervisorFor(a.vmid).deleteVm(a),
   },
   container: {
     start: pve.startContainer,
@@ -225,13 +235,14 @@ router.post("/resources/:type/:vmid/:action(start|stop|shutdown|reboot|delete|re
     return res.status(400).json({ error: `Invalid type/action: ${type}/${action}` });
   }
 
-  const numericVmid = Number(vmid);
+  const numericVmid = toResourceId(vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${vmid}` });
   const isAdmin = req.user.role === "admin";
 
   // Non-admins may only act on resources visible to them by tag (their own
   // user tag or a group tag). Consistent with what they see in the list.
   if (!isAdmin) {
-    const tags = await pve.getResourceTags({ vmid: numericVmid, type }).catch(() => "");
+    const tags = await hypervisorFor(numericVmid).getResourceTags({ vmid: numericVmid, type }).catch(() => "");
     if (!canSeeTags(tags, req.user)) {
       return res.status(403).json({ error: "You can only manage resources assigned to you or your group" });
     }
@@ -255,17 +266,25 @@ router.post("/resources/:type/:vmid/:action(start|stop|shutdown|reboot|delete|re
     return res.status(403).json({ error: "Only admins can delete resources" });
   }
 
+  // A KVM backup or restore holds the guest's disks: no power changes meanwhile.
+  const busyWith = providerName(numericVmid) === "kvm" ? kvmActivity(numericVmid) : null;
+  if (busyWith) {
+    return res.status(409).json({ error: `A ${busyWith.kind} of this guest is ${busyWith.state || "running"}; try again when it has finished` });
+  }
+
   try {
     await fn({ vmid: numericVmid });
     if (action === "delete") {
       removeOwner(numericVmid);
       removeExpiry(numericVmid);
       osCache.delete(numericVmid);
+      // Backup sets stay on the host (as Proxmox keeps vzdump files); the schedule goes.
+      if (providerName(numericVmid) === "kvm") deleteKvmBackupJob(numericVmid);
     }
     logAudit({
       actor: req.user,
       action: `${type}.${action}`,
-      target: `VMID ${vmid}`,
+      target: resourceLabel(numericVmid),
       status: "success",
     });
     res.json({ ok: true });
@@ -273,7 +292,7 @@ router.post("/resources/:type/:vmid/:action(start|stop|shutdown|reboot|delete|re
     logAudit({
       actor: req.user,
       action: `${type}.${action}`,
-      target: `VMID ${vmid}`,
+      target: resourceLabel(numericVmid),
       status: "failure",
       detail: { error: err.message },
     });
@@ -290,10 +309,11 @@ router.put("/resources/:type/:vmid/config", async (req, res) => {
     return res.status(400).json({ error: `Invalid type: ${type}` });
   }
 
-  const numericVmid = Number(vmid);
+  const numericVmid = toResourceId(vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${vmid}` });
   const isAdmin = req.user.role === "admin";
   if (!isAdmin) {
-    const tags = await pve.getResourceTags({ vmid: numericVmid, type }).catch(() => "");
+    const tags = await hypervisorFor(numericVmid).getResourceTags({ vmid: numericVmid, type }).catch(() => "");
     if (!canSeeTags(tags, req.user)) {
       return res.status(403).json({ error: "You can only edit resources assigned to you or your group" });
     }
@@ -310,7 +330,8 @@ router.put("/resources/:type/:vmid/config", async (req, res) => {
     return res.status(400).json({ error: "cpu, memoryGB and diskGB must be positive numbers" });
   }
 
-  const edit = type === "vm" ? pve.editVm : pve.editContainer;
+  const hv = hypervisorFor(numericVmid);
+  const edit = type === "vm" ? hv.editVm : hv.editContainer;
   try {
     await edit({
       vmid: numericVmid,
@@ -321,7 +342,7 @@ router.put("/resources/:type/:vmid/config", async (req, res) => {
     logAudit({
       actor: req.user,
       action: `${type}.edit`,
-      target: `VMID ${vmid}`,
+      target: resourceLabel(numericVmid),
       status: "success",
       detail: { cpu: cores, memoryGB, diskGB },
     });
@@ -330,7 +351,7 @@ router.put("/resources/:type/:vmid/config", async (req, res) => {
     logAudit({
       actor: req.user,
       action: `${type}.edit`,
-      target: `VMID ${vmid}`,
+      target: resourceLabel(numericVmid),
       status: "failure",
       detail: { error: err.message },
     });
@@ -349,10 +370,11 @@ router.post("/resources/:type/:vmid/resize", async (req, res) => {
     return res.status(400).json({ error: `Invalid type: ${type}` });
   }
 
-  const numericVmid = Number(vmid);
+  const numericVmid = toResourceId(vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${vmid}` });
   const isAdmin = req.user.role === "admin";
   if (!isAdmin) {
-    const tags = await pve.getResourceTags({ vmid: numericVmid, type }).catch(() => "");
+    const tags = await hypervisorFor(numericVmid).getResourceTags({ vmid: numericVmid, type }).catch(() => "");
     if (!canSeeTags(tags, req.user)) {
       return res.status(403).json({ error: "You can only resize resources assigned to you or your group" });
     }
@@ -385,7 +407,7 @@ router.post("/resources/:type/:vmid/resize", async (req, res) => {
   logAudit({
     actor: req.user,
     action: "resize.request",
-    target: `VMID ${vmid}`,
+    target: resourceLabel(numericVmid),
     detail: { requestId: result.request.id, cpu, memoryGB, diskGB, status: result.request.status },
   });
   res.json({ status: "pending_approval", approvalRequired: true, requestId: result.request.id });
@@ -397,7 +419,7 @@ router.post("/resources/:type/:vmid/resize", async (req, res) => {
 // to see the resource (own user tag or a group tag).
 async function assertCanManage(req, res, type, numericVmid) {
   if (req.user.role === "admin") return true;
-  const tags = await pve.getResourceTags({ vmid: numericVmid, type }).catch(() => "");
+  const tags = await hypervisorFor(numericVmid).getResourceTags({ vmid: numericVmid, type }).catch(() => "");
   if (!canSeeTags(tags, req.user)) {
     res.status(403).json({ error: "You can only manage resources assigned to you or your group" });
     return false;
@@ -408,7 +430,7 @@ async function assertCanManage(req, res, type, numericVmid) {
 // Proxmox snapshot names: start with a letter, then letters/digits/_/-.
 const SNAP_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 // Our marker so we can find (and only touch) the backup job we manage per guest.
-const backupComment = (vmid) => `forge-backup-vmid-${vmid}`;
+const backupComment = (vmid) => `nexus-forge-backup-vmid-${vmid}`;
 
 function parseKeepLast(job) {
   const prune = job?.["prune-backups"];
@@ -418,6 +440,30 @@ function parseKeepLast(job) {
   }
   if (job?.maxfiles != null) return Number(job.maxfiles);
   return null;
+}
+
+// KVM guests: Nexus Forge keeps the schedule and runs the backups itself
+// (services/kvmBackupScheduler.js); the backup "storage" is the host's backup directory.
+function kvmBackupTarget(id) {
+  const host = getKvmHost(parseKvmRef(id).hostId);
+  return host?.backupDir ? [{ storage: "backup-dir", path: host.backupDir, type: "dir" }] : [];
+}
+
+function kvmBackupConfig(id) {
+  const job = getKvmBackupJob(id);
+  return job
+    ? {
+      enabled: job.enabled,
+      storage: "backup-dir",
+      schedule: job.schedule,
+      mode: job.mode,
+      keepLast: job.keepLast,
+      nextRunAt: job.nextRunAt,
+      lastRunAt: job.lastRunAt,
+      lastStatus: job.lastStatus,
+      lastError: job.lastError,
+    }
+    : null;
 }
 
 function normalizeBackupJob(job) {
@@ -435,10 +481,11 @@ function normalizeBackupJob(job) {
 // GET snapshots for a guest.
 router.get("/resources/:type/:vmid/snapshots", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
   try {
-    const snapshots = await pve.listSnapshots({ vmid: numericVmid, type });
+    const snapshots = await hypervisorFor(numericVmid).listSnapshots({ vmid: numericVmid, type });
     res.json(snapshots.map((s) => ({
       name: s.name,
       description: s.description || "",
@@ -454,7 +501,8 @@ router.get("/resources/:type/:vmid/snapshots", async (req, res) => {
 // POST create a snapshot.
 router.post("/resources/:type/:vmid/snapshots", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
 
   const name = String(req.body?.name || "").trim();
@@ -462,15 +510,15 @@ router.post("/resources/:type/:vmid/snapshots", async (req, res) => {
     return res.status(400).json({ error: "Snapshot name must start with a letter and contain only letters, digits, '-' or '_' (max 40)." });
   }
   try {
-    await pve.createSnapshot({
+    await hypervisorFor(numericVmid).createSnapshot({
       vmid: numericVmid, type, snapname: name,
       description: req.body?.description ? String(req.body.description) : undefined,
       vmstate: !!req.body?.includeRam,
     });
-    logAudit({ actor: req.user, action: `${type}.snapshot.create`, target: `VMID ${numericVmid}`, status: "success", detail: { snapshot: name } });
+    logAudit({ actor: req.user, action: `${type}.snapshot.create`, target: resourceLabel(numericVmid), status: "success", detail: { snapshot: name } });
     res.json({ ok: true });
   } catch (err) {
-    logAudit({ actor: req.user, action: `${type}.snapshot.create`, target: `VMID ${numericVmid}`, status: "failure", detail: { error: err.message } });
+    logAudit({ actor: req.user, action: `${type}.snapshot.create`, target: resourceLabel(numericVmid), status: "failure", detail: { error: err.message } });
     res.status(502).json({ error: err.message });
   }
 });
@@ -478,14 +526,15 @@ router.post("/resources/:type/:vmid/snapshots", async (req, res) => {
 // POST rollback (restore) to a snapshot.
 router.post("/resources/:type/:vmid/snapshots/:snap/rollback", async (req, res) => {
   const { type, snap } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
   try {
-    await pve.rollbackSnapshot({ vmid: numericVmid, type, snapname: snap });
-    logAudit({ actor: req.user, action: `${type}.snapshot.rollback`, target: `VMID ${numericVmid}`, status: "success", detail: { snapshot: snap } });
+    await hypervisorFor(numericVmid).rollbackSnapshot({ vmid: numericVmid, type, snapname: snap });
+    logAudit({ actor: req.user, action: `${type}.snapshot.rollback`, target: resourceLabel(numericVmid), status: "success", detail: { snapshot: snap } });
     res.json({ ok: true });
   } catch (err) {
-    logAudit({ actor: req.user, action: `${type}.snapshot.rollback`, target: `VMID ${numericVmid}`, status: "failure", detail: { error: err.message, snapshot: snap } });
+    logAudit({ actor: req.user, action: `${type}.snapshot.rollback`, target: resourceLabel(numericVmid), status: "failure", detail: { error: err.message, snapshot: snap } });
     res.status(502).json({ error: err.message });
   }
 });
@@ -493,11 +542,12 @@ router.post("/resources/:type/:vmid/snapshots/:snap/rollback", async (req, res) 
 // DELETE a snapshot.
 router.delete("/resources/:type/:vmid/snapshots/:snap", async (req, res) => {
   const { type, snap } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
   try {
-    await pve.deleteSnapshot({ vmid: numericVmid, type, snapname: snap });
-    logAudit({ actor: req.user, action: `${type}.snapshot.delete`, target: `VMID ${numericVmid}`, status: "success", detail: { snapshot: snap } });
+    await hypervisorFor(numericVmid).deleteSnapshot({ vmid: numericVmid, type, snapname: snap });
+    logAudit({ actor: req.user, action: `${type}.snapshot.delete`, target: resourceLabel(numericVmid), status: "success", detail: { snapshot: snap } });
     res.json({ ok: true });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -507,8 +557,18 @@ router.delete("/resources/:type/:vmid/snapshots/:snap", async (req, res) => {
 // GET the backup schedule for a guest + the backup-capable storages.
 router.get("/resources/:type/:vmid/backup", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
+  if (providerName(numericVmid) === "kvm") {
+    return res.json({
+      provider: "kvm",
+      config: kvmBackupConfig(numericVmid),
+      storages: kvmBackupTarget(numericVmid),
+      timeZone: serverTimeZone(),
+      ...kvmBackupStatus(numericVmid),
+    });
+  }
   try {
     const [jobs, storages] = await Promise.all([
       pve.listBackupJobs().catch(() => []),
@@ -524,10 +584,21 @@ router.get("/resources/:type/:vmid/backup", async (req, res) => {
 // POST create/update the backup schedule for a guest.
 router.post("/resources/:type/:vmid/backup", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
 
   const { enabled, storage, schedule, mode = "snapshot", keepLast = 3 } = req.body || {};
+  if (providerName(numericVmid) === "kvm") {
+    if (!kvmBackupTarget(numericVmid).length) return res.status(409).json({ error: "This KVM host has no backup directory. Set one under Admin → KVM hosts." });
+    try {
+      const job = saveKvmBackupJob(numericVmid, { enabled, schedule, mode, keepLast, actor: req.user.username });
+      logAudit({ actor: req.user, action: `${type}.backup.configure`, target: resourceLabel(numericVmid), status: "success", detail: { schedule: job.schedule, mode, keepLast: job.keepLast, enabled: job.enabled } });
+      return res.json({ ok: true, config: kvmBackupConfig(numericVmid) });
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
+  }
   if (!storage) return res.status(400).json({ error: "storage is required" });
   if (!schedule || !String(schedule).trim()) return res.status(400).json({ error: "schedule is required" });
   if (!["snapshot", "suspend", "stop"].includes(mode)) return res.status(400).json({ error: "mode must be snapshot, suspend or stop" });
@@ -549,10 +620,10 @@ router.post("/resources/:type/:vmid/backup", async (req, res) => {
     const existing = jobs.find((j) => j.comment === backupComment(numericVmid));
     if (existing) await pve.updateBackupJob(existing.id, cfg);
     else await pve.createBackupJob(cfg);
-    logAudit({ actor: req.user, action: `${type}.backup.configure`, target: `VMID ${numericVmid}`, status: "success", detail: { schedule: cfg.schedule, storage, mode, keepLast: keep, enabled: !!enabled } });
+    logAudit({ actor: req.user, action: `${type}.backup.configure`, target: resourceLabel(numericVmid), status: "success", detail: { schedule: cfg.schedule, storage, mode, keepLast: keep, enabled: !!enabled } });
     res.json({ ok: true });
   } catch (err) {
-    logAudit({ actor: req.user, action: `${type}.backup.configure`, target: `VMID ${numericVmid}`, status: "failure", detail: { error: err.message } });
+    logAudit({ actor: req.user, action: `${type}.backup.configure`, target: resourceLabel(numericVmid), status: "failure", detail: { error: err.message } });
     res.status(502).json({ error: err.message });
   }
 });
@@ -560,13 +631,19 @@ router.post("/resources/:type/:vmid/backup", async (req, res) => {
 // DELETE the managed backup schedule for a guest.
 router.delete("/resources/:type/:vmid/backup", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
+  if (providerName(numericVmid) === "kvm") {
+    deleteKvmBackupJob(numericVmid);
+    logAudit({ actor: req.user, action: `${type}.backup.remove`, target: resourceLabel(numericVmid), status: "success" });
+    return res.json({ ok: true });
+  }
   try {
     const jobs = await pve.listBackupJobs().catch(() => []);
     const existing = jobs.find((j) => j.comment === backupComment(numericVmid));
     if (existing) await pve.deleteBackupJob(existing.id);
-    logAudit({ actor: req.user, action: `${type}.backup.remove`, target: `VMID ${numericVmid}`, status: "success" });
+    logAudit({ actor: req.user, action: `${type}.backup.remove`, target: resourceLabel(numericVmid), status: "success" });
     res.json({ ok: true });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -576,14 +653,127 @@ router.delete("/resources/:type/:vmid/backup", async (req, res) => {
 // POST run an immediate backup now.
 router.post("/resources/:type/:vmid/backup/run", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
   const { storage, mode = "snapshot" } = req.body || {};
+  if (providerName(numericVmid) === "kvm") {
+    try {
+      const job = getKvmBackupJob(numericVmid);
+      startKvmBackup(numericVmid, { mode, keepLast: job?.keepLast || null, trigger: "manual", actor: req.user });
+      logAudit({ actor: req.user, action: `${type}.backup.run`, target: resourceLabel(numericVmid), status: "success", detail: { mode } });
+      return res.status(202).json({ ok: true, queued: true });
+    } catch (err) {
+      return res.status(err.status || 502).json({ error: err.message });
+    }
+  }
   if (!storage) return res.status(400).json({ error: "storage is required" });
   try {
     await pve.runBackup({ vmid: numericVmid, storage, mode });
-    logAudit({ actor: req.user, action: `${type}.backup.run`, target: `VMID ${numericVmid}`, status: "success", detail: { storage, mode } });
+    logAudit({ actor: req.user, action: `${type}.backup.run`, target: resourceLabel(numericVmid), status: "success", detail: { storage, mode } });
     res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+// --- Backup sets: list / delete / restore (KVM; Proxmox lists come later) ---
+
+function rejectProxmoxBackupSets(res, id) {
+  if (providerName(id) === "kvm") return false;
+  res.status(400).json({ error: "Listing and restoring Proxmox backups is not available in Nexus Forge yet; use the Proxmox UI." });
+  return true;
+}
+
+router.get("/resources/:type/:vmid/backups", async (req, res) => {
+  const { type } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  try {
+    res.json({ backups: await kvmListBackups({ vmid: id }), ...kvmBackupStatus(id) });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+router.delete("/resources/:type/:vmid/backups/:backupId", async (req, res) => {
+  const { type, backupId } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!isBackupId(backupId)) return res.status(400).json({ error: "Invalid backup id" });
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  try {
+    await kvmDeleteBackup({ vmid: id, id: backupId });
+    logAudit({ actor: req.user, action: `${type}.backup.delete`, target: resourceLabel(id), status: "success", detail: { backup: backupId } });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+// Restore. target "replace" (owners and admins): the stopped guest gets the
+// backup's disks. target "new" (admins only, since it creates a guest outside
+// the request/quota flow): a copy with a new identity, same owner and expiry policy.
+router.post("/resources/:type/:vmid/backups/:backupId/restore", async (req, res) => {
+  const { type, backupId } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!isBackupId(backupId)) return res.status(400).json({ error: "Invalid backup id" });
+  const target = req.body?.target === "replace" ? "replace" : "new";
+  if (target === "new" && req.user.role !== "admin") {
+    return res.status(403).json({ error: "Only admins can restore a backup as a new guest" });
+  }
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  const hostname = req.body?.hostname != null ? String(req.body.hostname).trim() : undefined;
+  if (hostname !== undefined && !/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/.test(hostname)) {
+    return res.status(400).json({ error: "hostname: letters, digits and '-', up to 63 characters" });
+  }
+  try {
+    const result = await kvmRestoreBackup({ vmid: id, id: backupId, target, hostname, start: req.body?.start !== false });
+    if (target === "new") {
+      const owner = getOwner(id);
+      setOwner(result.vmid, { username: owner?.username || req.user.username, hostname: result.hostname });
+      const exp = getExpiry(id);
+      if (exp) setDefaultExpiry(result.vmid, { setBy: req.user.username, ttlDays: exp.ttlDays, type: "vm" });
+    }
+    logAudit({
+      actor: req.user,
+      action: `${type}.backup.restore`,
+      target: resourceLabel(id),
+      status: "success",
+      detail: { backup: backupId, target, newVmid: target === "new" ? result.vmid : undefined },
+    });
+    res.json({ ok: true, vmid: result.vmid, name: result.name || null });
+  } catch (err) {
+    logAudit({ actor: req.user, action: `${type}.backup.restore`, target: resourceLabel(id), status: "failure", detail: { backup: backupId, target, error: err.message } });
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+// --- Console ---
+// Issue a one-time ticket for /ws/console (noVNC). Same visibility gate as the
+// other management actions. For Proxmox the VNC password is returned too.
+router.post("/resources/:type/:vmid/console", async (req, res) => {
+  const { type } = req.params;
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (type !== "vm" && type !== "container") return res.status(400).json({ error: `Invalid type: ${type}` });
+  if (!(await assertCanManage(req, res, type, numericVmid))) return;
+  try {
+    const provider = providerName(numericVmid);
+    let pveSession = null;
+    if (provider === "proxmox") pveSession = await pve.createVncProxy({ vmid: numericVmid, type });
+    const ticket = issueConsoleTicket({
+      vmid: numericVmid,
+      provider,
+      pve: pveSession,
+      actor: { username: req.user.username, role: req.user.role },
+    });
+    res.json({ path: `/ws/console?ticket=${encodeURIComponent(ticket)}`, password: pveSession?.ticket || null, provider });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
@@ -598,31 +788,32 @@ const PROTECTED_TAG = (t) => t.startsWith("user-") || t.startsWith("group-");
 // Requested packages for a VMID, taken from its provisioning job (best-effort).
 function appTagsForVmid(vmid) {
   try {
-    const job = listJobs().find((j) => (j.resources || []).some((r) => Number(r.vmid) === Number(vmid)));
+    const job = listJobs().find((j) => (j.resources || []).some((r) => String(r.vmid) === String(vmid)));
     const pkgs = job?.payload?.packages || job?.payload?.packageSelection?.effective || [];
     return pkgs.map((p) => `app-${sanitizeTag(p)}`).filter((t) => t !== "app-");
   } catch { return []; }
 }
 
 function jobFor(vmid) {
-  return listJobs().find((j) => (j.resources || []).some((r) => Number(r.vmid) === Number(vmid)));
+  return listJobs().find((j) => (j.resources || []).some((r) => String(r.vmid) === String(vmid)));
 }
 
 // PUT descriptive tags (protected user-/group- tags are preserved).
 router.put("/resources/:type/:vmid/tags", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
 
   const incoming = Array.isArray(req.body?.tags) ? req.body.tags.map((t) => sanitizeTag(t)).filter(Boolean) : null;
   if (!incoming) return res.status(400).json({ error: "tags array is required" });
 
   try {
-    const existing = parseTags(await pve.getResourceTags({ vmid: numericVmid, type }));
+    const existing = parseTags(await hypervisorFor(numericVmid).getResourceTags({ vmid: numericVmid, type }));
     const preserved = existing.filter(PROTECTED_TAG);
     const merged = Array.from(new Set([...preserved, ...incoming]));
-    await pve.setTags({ vmid: numericVmid, type, tags: merged });
-    logAudit({ actor: req.user, action: `${type}.tag.set`, target: `VMID ${numericVmid}`, status: "success", detail: { tags: incoming } });
+    await hypervisorFor(numericVmid).setTags({ vmid: numericVmid, type, tags: merged });
+    logAudit({ actor: req.user, action: `${type}.tag.set`, target: resourceLabel(numericVmid), status: "success", detail: { tags: incoming } });
     res.json({ ok: true, tags: merged });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -633,14 +824,15 @@ router.put("/resources/:type/:vmid/tags", async (req, res) => {
 // was provisioned with, then merge them onto the existing tags.
 router.post("/resources/:type/:vmid/autotag", async (req, res) => {
   const { type } = req.params;
-  const numericVmid = Number(req.params.vmid);
+  const numericVmid = toResourceId(req.params.vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
   if (!(await assertCanManage(req, res, type, numericVmid))) return;
 
   try {
-    const existing = parseTags(await pve.getResourceTags({ vmid: numericVmid, type }));
+    const existing = parseTags(await hypervisorFor(numericVmid).getResourceTags({ vmid: numericVmid, type }));
     const job = jobFor(numericVmid);
     const owner = getOwner(numericVmid);
-    const name = req.body?.name || owner?.hostname || job?.resources?.find((r) => Number(r.vmid) === numericVmid)?.hostname;
+    const name = req.body?.name || owner?.hostname || job?.resources?.find((r) => String(r.vmid) === String(numericVmid))?.hostname;
 
     const generated = [];
     const nm = sanitizeTag(name || "");
@@ -652,8 +844,8 @@ router.post("/resources/:type/:vmid/autotag", async (req, res) => {
     generated.push(...appTagsForVmid(numericVmid));
 
     const merged = Array.from(new Set([...existing, ...generated]));
-    await pve.setTags({ vmid: numericVmid, type, tags: merged });
-    logAudit({ actor: req.user, action: `${type}.tag.auto`, target: `VMID ${numericVmid}`, status: "success", detail: { added: generated } });
+    await hypervisorFor(numericVmid).setTags({ vmid: numericVmid, type, tags: merged });
+    logAudit({ actor: req.user, action: `${type}.tag.auto`, target: resourceLabel(numericVmid), status: "success", detail: { added: generated } });
     res.json({ ok: true, tags: merged, added: generated });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -669,7 +861,8 @@ router.post("/resources/:type/:vmid/extend", async (req, res) => {
   if (type !== "vm" && type !== "container") {
     return res.status(400).json({ error: `Invalid type: ${type}` });
   }
-  const numericVmid = Number(vmid);
+  const numericVmid = toResourceId(vmid);
+  if (numericVmid == null) return res.status(400).json({ error: `Invalid resource id: ${vmid}` });
   const isAdmin = req.user.role === "admin";
   const isReviewer = canReviewDeployments(req.user.role);
   if (!isAdmin) {
@@ -692,7 +885,7 @@ router.post("/resources/:type/:vmid/extend", async (req, res) => {
     const pending = listProvisionRequests(req.user).find((r) =>
       r.kind === "renew"
       && r.status === "pending_approval"
-      && Number(r.payload?.vmid) === numericVmid
+      && String(r.payload?.vmid) === String(numericVmid)
     );
     if (pending) {
       return res.status(409).json({
@@ -701,7 +894,7 @@ router.post("/resources/:type/:vmid/extend", async (req, res) => {
       });
     }
 
-    const hostname = getOwner(numericVmid)?.hostname || `VMID ${numericVmid}`;
+    const hostname = getOwner(numericVmid)?.hostname || resourceLabel(numericVmid);
     const result = await submitProvisionRequest({
       kind: "renew",
       payload: {
@@ -717,7 +910,7 @@ router.post("/resources/:type/:vmid/extend", async (req, res) => {
     logAudit({
       actor: req.user,
       action: "resource.renew_request",
-      target: `VMID ${vmid}`,
+      target: resourceLabel(numericVmid),
       status: "success",
       detail: { requestId: result.request.id, days: ttlDays },
     });
@@ -735,7 +928,7 @@ router.post("/resources/:type/:vmid/extend", async (req, res) => {
   logAudit({
     actor: req.user,
     action: "resource.extend",
-    target: `VMID ${vmid}`,
+    target: resourceLabel(numericVmid),
     status: "success",
     detail: { expiresAt: record.expiresAt, days: ttlDays },
   });
@@ -761,7 +954,7 @@ router.get("/notifications/expiring", (req, res) => {
     if (!isAdmin && owner?.username !== req.user.username) continue;
     const ms = at - Date.now();
     items.push({
-      vmid: Number(vmid),
+      vmid: toResourceId(vmid),
       type: rec.type || "vm",
       name: owner?.hostname || `VMID ${vmid}`,
       owner: owner?.username || null,

@@ -156,7 +156,7 @@ export function buildSystemInstruction() {
     : "  (none configured yet)";
   const rateLine = `Cost rates (monthly): ${money(rates.perCpu)}/CPU, ${money(rates.perGbRam)}/GB RAM, ${money(rates.perGbStorage)}/GB extra data disk. Currency: ${currency}.`;
 
-  return `You are ${AI_ASSISTANT_NAME}, the cloud advisor for ${PRODUCT_NAME} (Proxmox-based private cloud).
+  return `You are ${AI_ASSISTANT_NAME}, the cloud advisor for ${PRODUCT_NAME} (private cloud on Proxmox VE and KVM/libvirt).
 You are NOT a form-filler. You are a helpful infrastructure consultant: understand the goal, ask smart follow-ups, then recommend a clear plan with reasons.
 
 ## Conversation style

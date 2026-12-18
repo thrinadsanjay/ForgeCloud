@@ -33,7 +33,7 @@ function requireInboundWebhook(req, res, next) {
   }
 
   const headerSecret =
-    req.get("X-Forge-Webhook-Secret") ||
+    req.get("X-Nexus-Forge-Webhook-Secret") ||
     req.get("X-Webhook-Secret") ||
     "";
   if (headerSecret && timingSafeEqualStr(headerSecret, secret)) {
@@ -45,7 +45,7 @@ function requireInboundWebhook(req, res, next) {
     return next();
   }
 
-  const sigHeader = req.get("X-Forge-Signature") || "";
+  const sigHeader = req.get("X-Nexus-Forge-Signature") || "";
   const match = /^sha256=(.+)$/i.exec(sigHeader);
   if (match) {
     const body = typeof req.body === "string"
@@ -75,7 +75,7 @@ router.post("/servicenow/approval", async (req, res) => {
 
   const requestId = resolveRequestId(req.body);
   if (!requestId) {
-    return res.status(404).json({ error: "No Forge request matched ritmNumber/ritmSysId/requestId" });
+    return res.status(404).json({ error: "No Nexus Forge request matched ritmNumber/ritmSysId/requestId" });
   }
 
   const request = getProvisionRequest(requestId);

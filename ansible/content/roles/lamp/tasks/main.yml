@@ -21,13 +21,13 @@
         content: |
           <?php
           header('Content-Type: text/plain');
-          echo "Forge LAMP blueprint ready\n";
+          echo "Nexus Forge LAMP blueprint ready\n";
           echo "PHP " . PHP_VERSION . "\n";
       when: not ansible_check_mode
 
     - name: Prefer index.php
       ansible.builtin.copy:
-        dest: /etc/apache2/conf-available/forge-lamp.conf
+        dest: /etc/apache2/conf-available/nexus-forge-lamp.conf
         mode: "0644"
         content: |
           <IfModule dir_module>
@@ -35,10 +35,10 @@
           </IfModule>
       notify: Restart apache
 
-    - name: Enable forge-lamp conf
-      ansible.builtin.command: a2enconf forge-lamp
+    - name: Enable nexus-forge-lamp conf
+      ansible.builtin.command: a2enconf nexus-forge-lamp
       args:
-        creates: /etc/apache2/conf-enabled/forge-lamp.conf
+        creates: /etc/apache2/conf-enabled/nexus-forge-lamp.conf
       notify: Restart apache
 
     - name: Enable and start Apache
@@ -68,7 +68,7 @@
         content: |
           <?php
           header('Content-Type: text/plain');
-          echo "Forge LAMP blueprint ready\n";
+          echo "Nexus Forge LAMP blueprint ready\n";
           echo "PHP " . PHP_VERSION . "\n";
 
     - name: Enable and start httpd

@@ -13,6 +13,7 @@ import { useFloatingPanel } from "../hooks/useFloatingPanel.js";
 import JobStatus from "../components/JobStatus.jsx";
 import RejectRequestModal from "../components/RejectRequestModal.jsx";
 import RequestDetailsModal from "../components/RequestDetailsModal.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 const TERMINAL_JOB = new Set(["ready", "failed", "cancelled", "rolled_back"]);
 
@@ -60,7 +61,7 @@ function jobTitle(job) {
 
 function requestTitle(r) {
   if (r.kind === "renew") {
-    return r.payload?.hostname || (r.payload?.vmid ? `Renew VMID ${r.payload.vmid}` : `Renew ${r.id}`);
+    return r.payload?.hostname || (r.payload?.vmid ? `Renew ${resourceLabel(r.payload.vmid)}` : `Renew ${r.id}`);
   }
   return r.payload?.hostname || r.payload?.hostnamePrefix || `Request ${r.id}`;
 }
@@ -452,7 +453,7 @@ export default function Deployments() {
 
   const handleRetry = async (row) => {
     if (!window.confirm(
-      `Retry this failed deployment?\n\n${row.title}\n\nIf the VM still exists, Forge will continue from the failed step on the same deployment. Otherwise it cleans up leftovers and rebuilds under the same job id.`
+      `Retry this failed deployment?\n\n${row.title}\n\nIf the VM still exists, Nexus Forge will continue from the failed step on the same deployment. Otherwise it cleans up leftovers and rebuilds under the same job id.`
     )) return;
     setRetryingId(row.id);
     setNotice("");

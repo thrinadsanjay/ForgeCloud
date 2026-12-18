@@ -1,6 +1,6 @@
 import { groupsForUser, getGroup } from "./groupStore.js";
 import { allOwners } from "./ownershipStore.js";
-import * as pve from "./proxmoxService.js";
+import { listAllGuests } from "../providers/index.js";
 
 function normalizeQuotas(raw) {
   const q = raw && typeof raw === "object" ? raw : {};
@@ -17,13 +17,10 @@ function normalizeQuotas(raw) {
 
 async function guestIndex() {
   try {
-    const [vms, cts] = await Promise.all([
-      pve.listAllVms({}).catch(() => []),
-      pve.listAllContainers({}).catch(() => []),
-    ]);
+    const { vms, containers: cts } = await listAllGuests();
     const map = new Map();
     for (const g of [...vms, ...cts]) {
-      map.set(Number(g.vmid), g);
+      map.set(String(g.vmid), g);
     }
     return map;
   } catch {
@@ -42,7 +39,7 @@ export async function getGroupUsage(groupName) {
   for (const [vmid, owner] of Object.entries(allOwners())) {
     if (!members.has(String(owner.username || "").toLowerCase())) continue;
     vms += 1;
-    const guest = guests.get(Number(vmid));
+    const guest = guests.get(String(vmid));
     if (guest) {
       cpu += Number(guest.cpus || guest.maxcpu || 0);
       memoryGB += guest.maxmem ? Math.round(guest.maxmem / 1024 ** 3) : 0;

@@ -30,7 +30,7 @@ function flatContainers(rows) {
 
 /**
  * Watch Compose containers for crash (running→exited/dead) or removal.
- * Suppresses noise after `forge:docker-action` events.
+ * Suppresses noise after `nexus-forge:docker-action` events.
  * Status flaps are batched into a digest toast.
  */
 export default function DockerStatusWatcher() {
@@ -44,8 +44,8 @@ export default function DockerStatusWatcher() {
       if (!key) return;
       suppressUntil.current.set(key, Date.now() + SUPPRESS_MS);
     };
-    window.addEventListener("forge:docker-action", onAction);
-    return () => window.removeEventListener("forge:docker-action", onAction);
+    window.addEventListener("nexus-forge:docker-action", onAction);
+    return () => window.removeEventListener("nexus-forge:docker-action", onAction);
   }, []);
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import Settings from "./Settings.jsx";
 import CatalogAdmin from "./CatalogAdmin.jsx";
 import ChatAnalytics from "./ChatAnalytics.jsx";
 import DockerHostsAdmin from "./DockerHostsAdmin.jsx";
+import KvmHostsAdmin from "./KvmHostsAdmin.jsx";
 import AdminPageHeader from "../components/AdminPageHeader.jsx";
 import { ROLE_LABELS } from "../lib/roles.js";
 
@@ -42,6 +43,7 @@ const NAV = [
     label: "Infrastructure",
     items: [
       { id: "proxmox", label: "Proxmox", icon: "srv" },
+      { id: "kvm", label: "KVM hosts", icon: "srv" },
       { id: "k3s", label: "Kubernetes", icon: "k8s" },
       { id: "docker", label: "Docker hosts", icon: "box" },
       { id: "vm", label: "VM Defaults", icon: "vm" },
@@ -73,7 +75,7 @@ const NAV = [
       { id: "usage", label: "Usage", icon: "cost", href: "/usage" },
       { id: "cost", label: "Cost", icon: "cost" },
       { id: "approvals", label: "Approvals", icon: "shield" },
-      { id: "assist", label: "Forge Assist", icon: "spark" },
+      { id: "assist", label: "Nexus Forge Assist", icon: "spark" },
     ],
   },
 ];
@@ -187,7 +189,7 @@ function RolesPage() {
     {
       id: "user",
       icon: { label: "Us", bg: "#2563eb" },
-      can: ["Provision own resources", "View own deployments", "Use Forge Assist"],
+      can: ["Provision own resources", "View own deployments", "Use Nexus Forge Assist"],
     },
   ];
   const matrix = [
@@ -329,6 +331,7 @@ export default function Admin() {
         {active === "roles" && <RolesPage />}
         {active === "mappings" && <Mappings embedded />}
         {active === "docker" && <DockerHostsAdmin embedded />}
+        {active === "kvm" && <KvmHostsAdmin embedded />}
         {CATALOG_TABS.has(active) && <CatalogAdmin section={active} embedded />}
         {SETTING_TABS.has(active) && <Settings sectionId={active} embedded />}
         {active === "assist" && <ChatAnalytics />}

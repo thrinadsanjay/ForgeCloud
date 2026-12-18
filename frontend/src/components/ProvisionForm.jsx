@@ -460,7 +460,7 @@ export default function ProvisionForm({
   const [quotas, setQuotas] = useState(null);
   const [recentBlueprints, setRecentBlueprints] = useState(() => {
     try {
-      const raw = JSON.parse(localStorage.getItem("forge.blueprints.recent") || "[]");
+      const raw = JSON.parse(localStorage.getItem("nexus-forge.blueprints.recent") || "[]");
       return Array.isArray(raw) ? raw.filter((x) => typeof x === "string") : [];
     } catch {
       return [];
@@ -865,7 +865,7 @@ export default function ProvisionForm({
     if (selectedApps.length) {
       try {
         const next = [...selectedApps, ...recentBlueprints.filter((id) => !selectedApps.includes(id))].slice(0, 12);
-        localStorage.setItem("forge.blueprints.recent", JSON.stringify(next));
+        localStorage.setItem("nexus-forge.blueprints.recent", JSON.stringify(next));
         setRecentBlueprints(next);
       } catch { /* ignore */ }
     }
@@ -971,7 +971,7 @@ export default function ProvisionForm({
           <div className="pv-rail-top">
             <div className="badge provision-kind-badge">{KIND_LABELS[selected.kind]}</div>
             <h3 className="pv-rail-title">{item.name}</h3>
-            <p className="muted pv-rail-meta">{item.id}{item.vmid ? ` · VMID ${item.vmid}` : ""}</p>
+            <p className="muted pv-rail-meta">{item.id}{typeof item.vmid === "number" ? ` · VMID ${item.vmid}` : ""}</p>
           </div>
 
           <div className={`pv-rail-cost cost-${costLevel}`} role="status" aria-live="polite">

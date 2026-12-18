@@ -1,6 +1,7 @@
 import { prisma, fireAndForget } from "../db/client.js";
 import { getTemplateMappings, getNetworkMappings } from "./mappingStore.js";
 import { shortEnvCode } from "./envCode.js";
+import { kvmVmTemplates } from "../providers/kvm/kvmTemplates.js";
 
 const INTERNAL_STAGES = ["Preparation", "Provisioning", "Post actions"];
 const HOSTNAME_FORMAT_KEY = "HOSTNAME_FORMAT";
@@ -281,7 +282,8 @@ export function internalVmTemplates() {
   return [];
 }
 
-// VM templates exposed to users are driven by admin template mappings.
+// VM templates exposed to users: Proxmox templates named in Admin → Mappings,
+// plus KVM base images named in Admin → KVM hosts.
 export function mappedVmTemplates() {
   const map = getTemplateMappings();
   return Object.entries(map)
@@ -297,7 +299,9 @@ export function mappedVmTemplates() {
       port: m.port || null,
       packageManager: m.packageManager || null,
       cloudInitFile: m.cloudInitFile || null,
+      provider: "proxmox",
     }))
+    .concat(kvmVmTemplates())
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

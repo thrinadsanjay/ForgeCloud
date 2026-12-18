@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 import Logo from "../components/Logo.jsx";
 import Toggle from "../components/Toggle.jsx";
 
-const REMEMBER_KEY = "forge.login.rememberUser";
+const REMEMBER_KEY = "nexus-forge.login.rememberUser";
 
 function IconUser({ size = 16 }) {
   return (
@@ -152,7 +152,7 @@ function ProviderMark({ id }) {
 
 const FEATURES = [
   { kind: "provision", text: "Self-service provisioning & lifecycle" },
-  { kind: "ai", text: "AI-powered Forge Assistant" },
+  { kind: "ai", text: "AI-powered Nexus Forge Assistant" },
   { kind: "integrate", text: "ServiceNow, Ansible & CMDB integration" },
   { kind: "rbac", text: "Enterprise RBAC & Approval workflows" },
 ];
@@ -225,11 +225,11 @@ export default function Login() {
 
   return (
     <div className="login-wrap login-v2">
-      <aside className="login-aside" aria-label="Forge product overview">
+      <aside className="login-aside" aria-label="Nexus Forge product overview">
         <div className="login-aside-top">
           <div className="brand-lg">
             <Logo size={36} />
-            <span>Forge</span>
+            <span>Nexus Forge</span>
           </div>
 
           <div className="pitch">
@@ -261,13 +261,13 @@ export default function Login() {
               <Logo size={40} />
             </div>
             <h2>Welcome back</h2>
-            <p>Sign in to access your Forge portal</p>
+            <p>Sign in to access your Nexus Forge portal</p>
           </div>
 
           <div className="login-card">
             <div className="login-card-head">
               <span className="login-card-head-icon"><IconUser size={18} /></span>
-              <span>Forge Account</span>
+              <span>Nexus Forge Account</span>
             </div>
 
             {error && <div className="login-error" role="alert">{error}</div>}

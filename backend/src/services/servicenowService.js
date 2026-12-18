@@ -96,7 +96,7 @@ function mockSysId() {
 
 function formatWorkNote(message) {
   const ts = new Date().toISOString().replace("T", " ").slice(0, 19);
-  return `[Forge ${ts}] ${message}`;
+  return `[Nexus Forge ${ts}] ${message}`;
 }
 
 // Verify connectivity to the configured ServiceNow instance.
@@ -198,7 +198,7 @@ export async function createCatalogRequest({
   }
 
   const reqBody = {
-    short_description: shortDescription || "Forge server provisioning request",
+    short_description: shortDescription || "Nexus Forge server provisioning request",
     description: description || "",
   };
   const requestedFor = requestedForSysId || process.env.SERVICENOW_REQUESTED_FOR_SYS_ID || null;
@@ -215,7 +215,7 @@ export async function createCatalogRequest({
   const ritmBody = {
     request: requestSysId,
     cat_item: catItemSysId,
-    short_description: shortDescription || "Forge server provisioning",
+    short_description: shortDescription || "Nexus Forge server provisioning",
     description: description || "",
     quantity: 1,
   };
@@ -291,8 +291,8 @@ export async function closeRitm({
 
   const state = success ? "3" : "4"; // 3=Closed Complete, 4=Closed Incomplete
   const notes = closeNotes || (success
-    ? "Provisioning completed successfully via Forge."
-    : "Provisioning failed via Forge.");
+    ? "Provisioning completed successfully via Nexus Forge."
+    : "Provisioning failed via Nexus Forge.");
 
   if (mock || !isConfigured()) {
     logAudit({
@@ -326,7 +326,7 @@ export async function closeRitm({
 export async function createIncident({
   shortDescription,
   description = "",
-  callerId = "forge-portal",
+  callerId = "nexus-forge-portal",
   callerSysId = null,
   jobId = null,
   ritmSysId = null,
@@ -342,7 +342,7 @@ export async function createIncident({
       sysId,
       state: "New",
       priority: "3 - Moderate",
-      shortDescription: shortDescription || "Forge provisioning failure",
+      shortDescription: shortDescription || "Nexus Forge provisioning failure",
       description,
       callerId,
       jobId,
@@ -360,7 +360,7 @@ export async function createIncident({
   }
 
   const body = {
-    short_description: shortDescription || "Forge provisioning failure",
+    short_description: shortDescription || "Nexus Forge provisioning failure",
     description: description || "",
     caller_id: callerSysId || process.env.SERVICENOW_CALLER_SYS_ID || undefined,
     urgency: "2",
@@ -454,15 +454,15 @@ export async function createCmdbCi({
   const body = {
     name: hostname,
     host_name: hostname,
-    short_description: `Forge ${resourceType}: ${hostname}`,
+    short_description: `Nexus Forge ${resourceType}: ${hostname}`,
     virtual: true,
     install_status: "1",
     operational_status: "1",
     comments: [
-      "Provisioned by Forge",
+      "Provisioned by Nexus Forge",
       vmid ? `Proxmox VMID: ${vmid}` : null,
-      jobId ? `Forge job: ${jobId}` : null,
-      requestId ? `Forge request: ${requestId}` : null,
+      jobId ? `Nexus Forge job: ${jobId}` : null,
+      requestId ? `Nexus Forge request: ${requestId}` : null,
       environment ? `Network: ${environment}` : null,
     ].filter(Boolean).join(" · "),
   };

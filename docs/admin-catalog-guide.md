@@ -1,6 +1,6 @@
 # Catalog & SSO admin guide
 
-Short reference for Forge admins configuring **Packages**, **App roles**, **Hostname** patterns, and **OIDC SSO**.
+Short reference for Nexus Forge admins configuring **Packages**, **App roles**, **Hostname** patterns, and **OIDC SSO**.
 
 ## Packages
 
@@ -48,7 +48,7 @@ Saving or deleting a role **syncs** hostname `{app}` options to match enabled ro
 
 **Where:** Admin → Catalog → Hostname
 
-Pattern used when Forge Assist or Provision invents a hostname.
+Pattern used when Nexus Forge Assist or Provision invents a hostname.
 
 Typical pattern: `{os}-{app}-{rand4}`
 
@@ -84,7 +84,7 @@ After saving, **restart the backend** so SSO takes effect. Keep a local admin ac
 
 ## Catalog validation banner
 
-On Packages and App roles, Forge shows a banner when it detects:
+On Packages and App roles, Nexus Forge shows a banner when it detects:
 
 - Duplicate hostname codes  
 - Roles with empty options (while enabled)  

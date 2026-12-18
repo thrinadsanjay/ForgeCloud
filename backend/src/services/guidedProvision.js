@@ -403,7 +403,7 @@ function questionFor(field, draft) {
     };
   }
   if (field === "username") {
-    const def = draft.defaultUsername || "forge";
+    const def = draft.defaultUsername || "nexus-forge";
     return {
       reply: `What login username should the VM use? (Default from your account: **${def}**)`,
       suggestedReplies: [`Use default`, def, "ubuntu", "admin"].filter((v, i, a) => a.indexOf(v) === i).slice(0, 4),

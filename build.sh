@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build Forge entirely inside containers (no host npm).
+# Build Nexus Forge entirely inside containers (no host npm).
 #
 # Debian/Proxmox AppArmor docker-default blocks Node child_process during
 # `docker build` RUN steps. `docker run --security-opt apparmor=unconfined`
@@ -66,7 +66,7 @@ fi
 
 echo "==> Image: docker compose build"
 cd "$ROOT"
-docker compose build forge
+docker compose build nexus-forge
 
 echo "==> Done. Start with: docker compose up -d"
 if [ "${1:-}" = "--up" ]; then

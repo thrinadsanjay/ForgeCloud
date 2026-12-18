@@ -2,20 +2,20 @@
 # Ensure password SSH works for all local users.
 # Cloud images (esp. RHEL/Ubuntu) often set PasswordAuthentication no in
 # sshd_config.d/*; OpenSSH uses the *first* match, and Include is typically
-# at the top of sshd_config — so we write 00-forge-*.conf and scrub drop-ins.
+# at the top of sshd_config — so we write 00-nexus-forge-*.conf and scrub drop-ins.
 
-- name: Force ssh_pwauth on for Forge guests
+- name: Force ssh_pwauth on for Nexus Forge guests
   ansible.builtin.set_fact:
     ssh_pwauth: true
 
-- name: Write Forge SSH password-auth drop-in (first match wins)
+- name: Write Nexus Forge SSH password-auth drop-in (first match wins)
   ansible.builtin.copy:
-    dest: /etc/ssh/sshd_config.d/00-forge-pwauth.conf
+    dest: /etc/ssh/sshd_config.d/00-nexus-forge-pwauth.conf
     owner: root
     group: root
     mode: "0644"
     content: |
-      # Managed by Forge initial_setup — keep password authentication enabled.
+      # Managed by Nexus Forge initial_setup — keep password authentication enabled.
       PasswordAuthentication yes
       KbdInteractiveAuthentication yes
       ChallengeResponseAuthentication yes
@@ -63,15 +63,15 @@
     patterns:
       - "*.conf"
     excludes:
-      - "00-forge-pwauth.conf"
-  register: forge_sshd_dropins
+      - "00-nexus-forge-pwauth.conf"
+  register: nexus_forge_sshd_dropins
 
 - name: Flip PasswordAuthentication no → yes in drop-ins
   ansible.builtin.replace:
     path: "{{ item.path }}"
     regexp: '(?i)^(\s*PasswordAuthentication\s+)no\s*$'
     replace: '\1yes'
-  loop: "{{ forge_sshd_dropins.files | default([]) }}"
+  loop: "{{ nexus_forge_sshd_dropins.files | default([]) }}"
   loop_control:
     label: "{{ item.path }}"
   notify: reload sshd
@@ -81,12 +81,12 @@
     path: "{{ item.path }}"
     regexp: '(?i)^(\s*KbdInteractiveAuthentication\s+)no\s*$'
     replace: '\1yes'
-  loop: "{{ forge_sshd_dropins.files | default([]) }}"
+  loop: "{{ nexus_forge_sshd_dropins.files | default([]) }}"
   loop_control:
     label: "{{ item.path }}"
   notify: reload sshd
 
-- name: Ensure users created by Forge are not password-locked
+- name: Ensure users created by Nexus Forge are not password-locked
   ansible.builtin.user:
     name: "{{ item.name }}"
     password_lock: false

@@ -1,4 +1,4 @@
-# Forge custom content catalog — auto-onboarded when this pack is synced/mounted.
+# Nexus Forge custom content catalog — auto-onboarded when this pack is synced/mounted.
 blueprints:
   - id: example-stack
     name: Example Stack

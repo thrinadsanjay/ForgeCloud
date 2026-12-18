@@ -3,6 +3,7 @@
  * directly (works when the LLM is down or unused).
  */
 
+import { resourceLabel } from "./resourceId.js";
 import {
   getResources,
   resourceAction,
@@ -55,7 +56,7 @@ function findResource(resources, query) {
 
 function formatResourceLine(r) {
   const bits = [
-    r.name || `VMID ${r.vmid}`,
+    r.name || resourceLabel(r.vmid),
     `#${r.vmid}`,
     r.type === "container" ? "CT" : "VM",
     r.status || "unknown",
@@ -227,7 +228,7 @@ export async function runOfflineIntent(intent, { readyResources = [] } = {}) {
     }
     return {
       role: "assistant",
-      text: `**${r.name || `VMID ${r.vmid}`}** is **${r.status || "unknown"}**.`,
+      text: `**${r.name || resourceLabel(r.vmid)}** is **${r.status || "unknown"}**.`,
       resourceList: [r],
       listActions: true,
       offline: true,
@@ -257,7 +258,7 @@ export async function runOfflineIntent(intent, { readyResources = [] } = {}) {
     await resourceAction(r.type || "vm", r.vmid, "reboot");
     return {
       role: "assistant",
-      text: `Reboot started for **${r.name || `VMID ${r.vmid}`}**.`,
+      text: `Reboot started for **${r.name || resourceLabel(r.vmid)}**.`,
       offline: true,
     };
   }

@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 #
-# k3s-forge-node-setup.sh
+# k3s-nexus-forge-node-setup.sh
 #
-# Prepare a K3s node for Forge private-cloud:
+# Prepare a K3s node for Nexus Forge private-cloud:
 #   1) Ensure K3s is installed and the API is Ready
 #   2) Configure firewalld for Flannel CNI + Traefik Ingress
-#   3) Create a permanent cluster-admin ServiceAccount token for Forge
-#   4) Optionally tune Traefik (nativeLB) and print Forge Settings values
+#   3) Create a permanent cluster-admin ServiceAccount token for Nexus Forge
+#   4) Optionally tune Traefik (nativeLB) and print Nexus Forge Settings values
 #
 # Usage (on the K3s node, as root):
-#   sudo bash k3s-forge-node-setup.sh
-#   sudo bash k3s-forge-node-setup.sh --username forge-admin
-#   sudo bash k3s-forge-node-setup.sh --skip-install          # K3s already installed
-#   sudo bash k3s-forge-node-setup.sh --disable-firewalld    # lab: stop firewalld instead
-#   sudo bash k3s-forge-node-setup.sh --skip-traefik-nativelb
+#   sudo bash k3s-nexus-forge-node-setup.sh
+#   sudo bash k3s-nexus-forge-node-setup.sh --username nexus-forge-admin
+#   sudo bash k3s-nexus-forge-node-setup.sh --skip-install          # K3s already installed
+#   sudo bash k3s-nexus-forge-node-setup.sh --disable-firewalld    # lab: stop firewalld instead
+#   sudo bash k3s-nexus-forge-node-setup.sh --skip-traefik-nativelb
 #
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
 # Defaults / args
 # ---------------------------------------------------------------------------
-USERNAME="forge-admin"
+USERNAME="nexus-forge-admin"
 INSTALL_K3S=1
 CONFIGURE_FIREWALL=1
 DISABLE_FIREWALLD=0
@@ -134,7 +134,7 @@ iface_up() {
 need_root
 
 echo
-echo -e "${C_BOLD}Forge · K3s node setup${C_RST}"
+echo -e "${C_BOLD}Nexus Forge · K3s node setup${C_RST}"
 echo -e "${C_DIM}Host: $(hostname -f 2>/dev/null || hostname)  ·  $(date -Is)${C_RST}"
 
 # ---------------------------------------------------------------------------
@@ -216,9 +216,9 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 3. Forge ServiceAccount + permanent token
+# 3. Nexus Forge ServiceAccount + permanent token
 # ---------------------------------------------------------------------------
-section "Create Forge API ServiceAccount (${USERNAME})"
+section "Create Nexus Forge API ServiceAccount (${USERNAME})"
 
 info "Ensuring ServiceAccount ${USERNAME} exists…"
 kubectl create serviceaccount "${USERNAME}" \
@@ -323,9 +323,9 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Print Forge Settings values
+# 6. Print Nexus Forge Settings values
 # ---------------------------------------------------------------------------
-section "Forge Settings — paste into Admin → Settings → Kubernetes"
+section "Nexus Forge Settings — paste into Admin → Settings → Kubernetes"
 
 echo
 echo -e "${C_BOLD}K3S_API_URL${C_RST}"
@@ -347,5 +347,5 @@ if [[ -n "${TRAEFIK_LB}" ]]; then
 fi
 
 echo
-echo -e "${C_OK}${C_BOLD}Done.${C_RST} K3s is ready for Forge."
+echo -e "${C_OK}${C_BOLD}Done.${C_RST} K3s is ready for Nexus Forge."
 echo

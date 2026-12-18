@@ -79,8 +79,9 @@ model DeploymentJob {
   @@index([status])
 }
 
+/// vmid holds a Proxmox VMID ("123") or a provider ref ("kvm:<hostId>:<domainUuid>").
 model ResourceOwnership {
-  vmid      Int      @id
+  vmid      String   @id
   username  String?
   hostname  String?
   ip        String?
@@ -88,7 +89,7 @@ model ResourceOwnership {
 }
 
 model ResourceExpiry {
-  vmid      Int      @id
+  vmid      String   @id
   expiresAt DateTime
   setBy     String
   ttlDays   Int
@@ -300,7 +301,7 @@ model AppBlueprint {
   urlTemplate     String   @default("")
   defaultVars     Json     @default("{}")
   sortOrder       Int      @default(0)
-  /// bundled = Forge predefined; custom = onboarded from git/mount overlay
+  /// bundled = Nexus Forge predefined; custom = onboarded from git/mount overlay
   source          String   @default("bundled")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -322,4 +323,50 @@ model DockerHost {
   enabled       Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+}
+
+/// KVM/QEMU hypervisors managed agentlessly: libvirt (virsh) over SSH.
+model KvmHost {
+  id             String   @id
+  name           String
+  address        String
+  port           Int      @default(22)
+  sshUser        String   @default("root")
+  sshPrivateKey  String   @default("")
+  /// SHA256 fingerprint of the host key, pinned on first successful test (TOFU).
+  hostKeySha256  String   @default("")
+  libvirtUri     String   @default("qemu:///system")
+  /// Storage pool for new guest disks and seed ISOs.
+  storagePool    String   @default("default")
+  /// Pool whose qcow2/img volumes are offered as templates (base images).
+  templatePool   String   @default("default")
+  /// libvirt network name, or "bridge:<name>" for a host bridge.
+  network        String   @default("default")
+  /// Absolute directory on the host for backup sets; empty disables KVM backups.
+  backupDir      String   @default("")
+  /// Per-volume template metadata: { "<volume>": { osName, credUser, packageManager, enabled } }
+  templates      Json     @default("{}")
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// Scheduled backup of one KVM guest (Proxmox schedules live in Proxmox as vzdump jobs).
+model KvmBackupJob {
+  /// Guest ref: kvm:<hostId>:<domainUuid>
+  vmid       String    @id
+  enabled    Boolean   @default(true)
+  /// "HH:MM" daily or "mon HH:MM" weekly, in the server's time zone (TZ).
+  schedule   String
+  /// snapshot (live, no downtime) | suspend | stop
+  mode       String    @default("snapshot")
+  keepLast   Int       @default(3)
+  nextRunAt  DateTime?
+  lastRunAt  DateTime?
+  /// ok | failed | "" (never ran)
+  lastStatus String    @default("")
+  lastError  String    @default("")
+  createdBy  String    @default("")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }

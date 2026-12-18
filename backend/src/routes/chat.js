@@ -16,7 +16,7 @@ import {
   formatHostname,
 } from "../services/catalogService.js";
 import { logAudit } from "../services/auditService.js";
-import * as pve from "../services/proxmoxService.js";
+import { pve, hypervisorFor, listAllGuests, resourceLabel } from "../providers/index.js";
 import { removeOwner, getOwner } from "../services/ownershipStore.js";
 import { submitProvisionRequest } from "../services/requestStore.js";
 import { canSeeTags } from "../services/visibility.js";
@@ -90,9 +90,9 @@ const DEFAULTS = { cpu: 2, memoryGB: 2, diskGB: 50 };
 
 const RESOURCE_ACTIONS = {
   vm: {
-    reboot: pve.rebootVm,
-    shutdown: pve.shutdownVm,
-    delete: pve.deleteVm,
+    reboot: (a) => hypervisorFor(a.vmid).rebootVm(a),
+    shutdown: (a) => hypervisorFor(a.vmid).shutdownVm(a),
+    delete: (a) => hypervisorFor(a.vmid).deleteVm(a),
   },
   container: {
     reboot: pve.rebootContainer,
@@ -859,10 +859,8 @@ function filterByVisibility(items, user) {
 }
 
 async function listResourcesForChat(user) {
-  const [allVms, allContainers] = await Promise.all([
-    pve.listAllVms({}),
-    pve.listAllContainers({}),
-  ]);
+  const { vms: allVms, containers: allContainers, errors } = await listAllGuests();
+  if (errors.proxmox && errors.kvm) throw new Error(errors.proxmox);
 
   const norm = (item, type) => ({
     vmid: item.vmid,
@@ -878,7 +876,7 @@ async function listResourcesForChat(user) {
     ...allContainers.map((c) => norm(c, "container")),
   ];
 
-  return filterByVisibility(combined, user).sort((a, b) => a.vmid - b.vmid);
+  return filterByVisibility(combined, user).sort((a, b) => String(a.vmid).localeCompare(String(b.vmid), undefined, { numeric: true }));
 }
 
 function resolveResourceTarget(resources, args = {}) {
@@ -1209,7 +1207,7 @@ async function handleChatPost(req, res) {
         logAudit({
           actor: req.user,
           action: `${target.type}.${action}`,
-          target: `${target.name || "resource"} (VMID ${target.vmid})`,
+          target: `${target.name || "resource"} (${resourceLabel(target.vmid)})`,
           status: "failure",
           detail: { via: "chat", error: err.message },
         });
@@ -1226,7 +1224,7 @@ async function handleChatPost(req, res) {
       logAudit({
         actor: req.user,
         action: `${target.type}.${action}`,
-        target: `${target.name || "resource"} (VMID ${target.vmid})`,
+        target: `${target.name || "resource"} (${resourceLabel(target.vmid)})`,
         status: "success",
         detail: { via: "chat" },
       });

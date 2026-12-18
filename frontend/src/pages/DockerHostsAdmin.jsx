@@ -180,7 +180,7 @@ export default function DockerHostsAdmin({ embedded = false }) {
     try {
       await deleteDockerHostAdmin(h.id);
       await load();
-      info("Docker host removed", `"${h.name}" was deleted from Forge.`);
+      info("Docker host removed", `"${h.name}" was deleted from Nexus Forge.`);
     } catch (err) {
       const msg = err.response?.data?.error || err.message;
       toastError("Delete failed", msg);

@@ -115,7 +115,7 @@ export default function TopNav() {
     <nav className="topnav">
       <div className="topnav-brand">
         <Logo size={28} className="topnav-logo" />
-        <span className="topnav-wordmark">Forge</span>
+        <span className="topnav-wordmark">Nexus Forge</span>
       </div>
 
       <div className="topnav-links">

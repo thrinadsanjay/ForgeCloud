@@ -85,11 +85,11 @@ export function isLikelyValidSshPrivateKey(raw) {
 
 export function describePrivateKeyProblem(raw) {
   const s = String(raw || "").trim();
-  if (!s) return "Forge deploy private key is not set.";
+  if (!s) return "Nexus Forge deploy private key is not set.";
   const normalized = normalizeSshPrivateKey(s);
   if (!isLikelyValidSshPrivateKey(normalized)) {
     return [
-      "Forge deploy private key is malformed (OpenSSH cannot load it — often \"error in libcrypto\").",
+      "Nexus Forge deploy private key is malformed (OpenSSH cannot load it — often \"error in libcrypto\").",
       "Paste the full private key including -----BEGIN … PRIVATE KEY----- and -----END …----- lines.",
       "Use a multiline field; single-line pastes strip headers and break the key.",
     ].join(" ");

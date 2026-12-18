@@ -26,6 +26,7 @@ import ChatMarkdown from "./ChatMarkdown.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useFloatingPanel } from "../hooks/useFloatingPanel.js";
+import { resourceLabel } from "../lib/resourceId.js";
 import ProvisionForm, {
   DEFAULT_COST_RATES,
   FALLBACK_PACKAGE_IDS,
@@ -701,7 +702,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       pollJobInChat(result.job.id);
     } else if (result?.request?.id) {
       setMessages((m) => [...m, { role: "assistant", text: `Request ${result.request.id} exceeds the size policy — it's awaiting approval on Deployments.` }]);
-      window.dispatchEvent(new CustomEvent("forge:open-deployment-monitor", { detail: { requestId: result.request.id } }));
+      window.dispatchEvent(new CustomEvent("nexus-forge:open-deployment-monitor", { detail: { requestId: result.request.id } }));
     }
   };
 
@@ -923,7 +924,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
     }
     if (job.status === "ready") {
       const lines = job.resources.map(
-        (r) => `  - ${r.hostname} (VMID ${r.vmid}${r.role ? `, ${r.role}` : ""})${r.ip ? ` — IP ${r.ip}` : ""}`
+        (r) => `  - ${r.hostname} (${resourceLabel(r.vmid)}${r.role ? `, ${r.role}` : ""})${r.ip ? ` — IP ${r.ip}` : ""}`
       );
       return `Job ${job.id} is ready:\n${lines.join("\n")}`;
     }
@@ -1075,7 +1076,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
   };
 
   const exportSessionMarkdown = () => {
-    const title = sessions.find((s) => s.id === sessionId)?.title || "Forge Assist chat";
+    const title = sessions.find((s) => s.id === sessionId)?.title || "Nexus Forge Assist chat";
     const lines = [
       `# ${title}`,
       "",
@@ -1084,7 +1085,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
     ];
     for (const m of messages) {
       if (m.streaming || m.statusOnly) continue;
-      const who = m.role === "user" ? "You" : "Forge Assist";
+      const who = m.role === "user" ? "You" : "Nexus Forge Assist";
       lines.push(`## ${who}`, "", String(m.text || "").trim() || "_(empty)_", "");
       if (m.proposal) {
         const p = m.proposal;
@@ -1106,7 +1107,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       if (m.resources?.length) {
         lines.push("### Resources", "");
         for (const r of m.resources) {
-          lines.push(`- ${r.hostname || "host"} (VMID ${r.vmid})${r.ip ? ` — ${r.ip}` : ""}`);
+          lines.push(`- ${r.hostname || "host"} (${resourceLabel(r.vmid)})${r.ip ? ` — ${r.ip}` : ""}`);
         }
         lines.push("");
       }
@@ -1115,7 +1116,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${String(title).replace(/[^\w\-]+/g, "_").slice(0, 48) || "forge-chat"}.md`;
+    a.download = `${String(title).replace(/[^\w\-]+/g, "_").slice(0, 48) || "nexus-forge-chat"}.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1211,7 +1212,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       await renewExpiringItem(item, 7);
       setMessages((m) => [
         ...m,
-        { role: "assistant", text: `Extended **${item.name || `VMID ${item.vmid}`}** by 7 days.`, offline: true },
+        { role: "assistant", text: `Extended **${item.name || resourceLabel(item.vmid)}** by 7 days.`, offline: true },
       ]);
     } catch (err) {
       setMessages((m) => [
@@ -1235,7 +1236,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
       await resourceAction(r.type || "vm", r.vmid, "reboot");
       setMessages((m) => [
         ...m,
-        { role: "assistant", text: `Reboot started for **${r.name || `VMID ${r.vmid}`}**.`, offline: true },
+        { role: "assistant", text: `Reboot started for **${r.name || resourceLabel(r.vmid)}**.`, offline: true },
       ]);
     } catch (err) {
       setMessages((m) => [
@@ -1307,8 +1308,8 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
         requestAnimationFrame(() => inputRef.current?.focus());
       }
     };
-    window.addEventListener("forge:open-chat", onOpen);
-    return () => window.removeEventListener("forge:open-chat", onOpen);
+    window.addEventListener("nexus-forge:open-chat", onOpen);
+    return () => window.removeEventListener("nexus-forge:open-chat", onOpen);
   }, [openPanel]);
 
   // Ctrl/Cmd+N = new chat; Esc closes History panel.
@@ -1361,7 +1362,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
           </button>
           <div className="chat-welcome-title">{greeting}, {firstName || "there"}</div>
           <div className="chat-welcome-text">
-            Hi — how may I help you today? I'm Forge Assist. Ask me to provision a VM,
+            Hi — how may I help you today? I'm Nexus Forge Assist. Ask me to provision a VM,
             container, or stack — I'll ask a couple of questions if needed, then recommend a plan to Approve or Modify.
           </div>
           <button className="chat-welcome-cta" onClick={openChat}>
@@ -1374,8 +1375,8 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
         <button
           className="chat-bubble"
           onClick={openChat}
-          aria-label="Open Forge Assist"
-          title="Forge Assist"
+          aria-label="Open Nexus Forge Assist"
+          title="Nexus Forge Assist"
         >
           <span className="chat-bubble-pulse" aria-hidden="true" />
           <svg
@@ -1403,7 +1404,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
         >
           <div className="chat-panel-header">
             <div className="chat-panel-title">
-              <span>Forge Assist</span>
+              <span>Nexus Forge Assist</span>
               <span className="chat-panel-session-label">
                 {sessions.find((s) => s.id === sessionId)?.title || "New chat"}
               </span>
@@ -1457,7 +1458,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
                 <div className="chat-history-empty-cta">
                   <p className="chat-history-empty-title">No chats yet</p>
                   <p className="chat-history-empty">
-                    Ask Forge Assist to plan a VM, container, or stack. Finished chats appear here so you can reopen or search them later.
+                    Ask Nexus Forge Assist to plan a VM, container, or stack. Finished chats appear here so you can reopen or search them later.
                   </p>
                   <button type="button" className="btn btn-primary btn-sm" onClick={startNewChat}>
                     Start a new chat
@@ -1566,7 +1567,7 @@ export default function ChatWidget({ onJobCreated = () => {} }) {
                     {m.expiringList.map((r) => (
                       <div key={`${r.type}-${r.vmid}`} className="chat-assist-row" role="listitem">
                         <div className="chat-assist-main">
-                          <strong className="mono">{r.name || `VMID ${r.vmid}`}</strong>
+                          <strong className="mono">{r.name || resourceLabel(r.vmid)}</strong>
                           <span className="muted">
                             {r.expired ? "Expired" : `${r.daysLeft}d left`}
                             {r.expiresAt ? ` · ${new Date(r.expiresAt).toLocaleDateString()}` : ""}

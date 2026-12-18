@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getExpiringResources } from "../api/client.js";
 import ExtendExpiryModal from "./ExtendExpiryModal.jsx";
 import { useToast } from "./ToastProvider.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 const WARN_WITHIN_DAYS = 7;
 const POLL_MS = 30 * 60 * 1000;
@@ -11,7 +12,7 @@ function today() {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 const LEGACY_DISMISS_PREFIX = "ssp_expiry_dismissed_";
-const dismissKey = (vmid) => `forge_expiry_dismissed_${vmid}`;
+const dismissKey = (vmid) => `nexus_forge_expiry_dismissed_${vmid}`;
 
 function wasDismissedToday(vmid) {
   try {
@@ -67,7 +68,7 @@ export default function ExpiryNotifier() {
           icon: "⏳",
           ttlMs: 0,
           title: `${r.type === "container" ? "Container" : "VM"} ${r.name} ${r.expired ? "expired" : "expiring soon"}`,
-          message: `${r.name} (VMID ${r.vmid}) ${describe(r)}`,
+          message: `${r.name} (${resourceLabel(r.vmid)}) ${describe(r)}`,
           actions: [
             {
               key: "renew",

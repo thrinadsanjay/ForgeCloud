@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
 function authToken() {
-  return localStorage.getItem("forge_token") || localStorage.getItem("ssp_token") || "";
+  return localStorage.getItem("nexus_forge_token") || localStorage.getItem("ssp_token") || "";
 }
 
 function buildWsUrl(path, params) {
@@ -14,7 +14,7 @@ function buildWsUrl(path, params) {
 }
 
 /**
- * Interactive terminal over a Forge WebSocket proxy (docker-exec / k8s-exec).
+ * Interactive terminal over a Nexus Forge WebSocket proxy (docker-exec / k8s-exec).
  * @param {{ title: string, subtitle?: string, wsPath: string, params: Record<string,string>, onClose: () => void }} props
  */
 export default function WsTerminalModal({ title, subtitle = "", wsPath, params, onClose }) {

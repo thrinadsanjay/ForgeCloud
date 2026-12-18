@@ -88,7 +88,7 @@ export function buildUserData({
   lines.push("runcmd:");
   lines.push("  - |");
   lines.push("    mkdir -p /etc/ssh/sshd_config.d");
-  lines.push("    printf '%s\\n' '# Forge' 'PasswordAuthentication yes' 'KbdInteractiveAuthentication yes' 'UsePAM yes' > /etc/ssh/sshd_config.d/00-forge-pwauth.conf");
+  lines.push("    printf '%s\\n' '# Nexus Forge' 'PasswordAuthentication yes' 'KbdInteractiveAuthentication yes' 'UsePAM yes' > /etc/ssh/sshd_config.d/00-nexus-forge-pwauth.conf");
   lines.push("    sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+no/PasswordAuthentication yes/I' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true");
   lines.push("    systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || true");
 
@@ -104,9 +104,9 @@ export function buildUserData({
  */
 export function buildBootstrapUserData({
   hostname,
-  serviceUser = "forge",
+  serviceUser = "nexus-forge",
   servicePassword = "",
-  forgePublicKey = "",
+  nexusForgePublicKey = "",
   adminPublicKey = "",
   baseYaml = "",
 }) {
@@ -117,7 +117,7 @@ export function buildBootstrapUserData({
     lines.push("preserve_hostname: false");
   }
 
-  const keys = [forgePublicKey, adminPublicKey].map((k) => String(k || "").trim()).filter(Boolean);
+  const keys = [nexusForgePublicKey, adminPublicKey].map((k) => String(k || "").trim()).filter(Boolean);
 
   lines.push("users:");
   lines.push("  - default");
@@ -142,7 +142,7 @@ export function buildBootstrapUserData({
   lines.push("runcmd:");
   lines.push("  - |");
   lines.push("    mkdir -p /etc/ssh/sshd_config.d");
-  lines.push("    printf '%s\\n' '# Forge bootstrap' 'PasswordAuthentication yes' 'KbdInteractiveAuthentication yes' 'UsePAM yes' > /etc/ssh/sshd_config.d/00-forge-pwauth.conf");
+  lines.push("    printf '%s\\n' '# Nexus Forge bootstrap' 'PasswordAuthentication yes' 'KbdInteractiveAuthentication yes' 'UsePAM yes' > /etc/ssh/sshd_config.d/00-nexus-forge-pwauth.conf");
   lines.push("    sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+no/PasswordAuthentication yes/I' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true");
   lines.push("    systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || true");
   lines.push("package_update: false");
@@ -155,7 +155,7 @@ export function buildBootstrapUserData({
 }
 
 export function snippetFilename(vmid) {
-  return `forge-${vmid}.yaml`;
+  return `nexus-forge-${vmid}.yaml`;
 }
 
 export function summarizeCloudInitPackages(cloudInitEntries = []) {

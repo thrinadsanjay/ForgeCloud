@@ -8,7 +8,7 @@ services:
       DOCKER_INFLUXDB_INIT_MODE: setup
       DOCKER_INFLUXDB_INIT_USERNAME: admin
       DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_ADMIN_PASSWORD:-changeme12}
-      DOCKER_INFLUXDB_INIT_ORG: forge
+      DOCKER_INFLUXDB_INIT_ORG: nexus-forge
       DOCKER_INFLUXDB_INIT_BUCKET: metrics
     volumes:
       - influx-data:/var/lib/influxdb2

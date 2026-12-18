@@ -1,4 +1,4 @@
-import * as pve from "./proxmoxService.js";
+import { pve, hypervisorFor, toResourceId } from "../providers/index.js";
 import { peekJob, updateJob, isTerminalJob, resetJobForRetry, archiveSiblingFailedJobs } from "./jobStore.js";
 import { removeOwner } from "./ownershipStore.js";
 import { removeExpiry } from "./expiryStore.js";
@@ -42,7 +42,7 @@ export function findFailedVmStep(job) {
  */
 export function getVmResumeContext(job) {
   if (!job || job.type !== "vm") return null;
-  const resource = (job.resources || []).find((r) => Number.isFinite(Number(r.vmid)));
+  const resource = (job.resources || []).find((r) => toResourceId(r.vmid) != null);
   if (!resource) return null;
   const fromStep = findFailedVmStep(job);
   if (!fromStep) return null;
@@ -53,7 +53,7 @@ export function getVmResumeContext(job) {
   const label = VM_STEP_DEFS.find((d) => d.key === fromStep)?.label || fromStep;
   return {
     canResume: true,
-    vmid: Number(resource.vmid),
+    vmid: toResourceId(resource.vmid),
     fromStep,
     fromLabel: label,
     ip: resource.ip || null,
@@ -121,12 +121,12 @@ export async function destroyJobResources(job) {
   const results = [];
   const resources = Array.isArray(job?.resources) ? job.resources : [];
   for (const r of resources) {
-    const vmid = Number(r.vmid);
-    if (!Number.isFinite(vmid)) continue;
+    const vmid = toResourceId(r.vmid);
+    if (vmid == null) continue;
     const type = r.type === "container" ? "container" : "vm";
     try {
       if (type === "container") await pve.deleteContainer({ vmid });
-      else await pve.deleteVm({ vmid });
+      else await hypervisorFor(vmid).deleteVm({ vmid });
       removeOwner(vmid);
       removeExpiry(vmid);
       results.push({ vmid, type, ok: true });
@@ -151,7 +151,7 @@ export async function rollbackFailedJob(jobId, { actor, reason } = {}) {
     throw err;
   }
 
-  const resources = Array.isArray(job.resources) ? job.resources.filter((r) => Number.isFinite(Number(r.vmid))) : [];
+  const resources = Array.isArray(job.resources) ? job.resources.filter((r) => toResourceId(r.vmid) != null) : [];
   if (!resources.length) {
     const err = new Error("No leftover guests to roll back");
     err.status = 400;
@@ -165,8 +165,8 @@ export async function rollbackFailedJob(jobId, { actor, reason } = {}) {
     || `Rolled back by ${actor || "user"}`;
 
   // Drop successfully destroyed guests so UI cannot offer rollback again after a reload.
-  const destroyedSet = new Set(destroyed.map((v) => Number(v)));
-  const remainingResources = resources.filter((r) => !destroyedSet.has(Number(r.vmid)));
+  const destroyedSet = new Set(destroyed.map((v) => String(v)));
+  const remainingResources = resources.filter((r) => !destroyedSet.has(String(r.vmid)));
 
   updateJob(jobId, {
     status: "rolled_back",
@@ -262,8 +262,8 @@ export async function retryFailedJob(jobId, { actor, reason } = {}) {
 
   // --- Resume path: keep guest, continue from failed step ---
   if (resume?.canResume) {
-    // Confirm the guest still exists on Proxmox.
-    const st = await pve.getVmStatus({ vmid: resume.vmid }).catch(() => null);
+    // Confirm the guest still exists on its hypervisor.
+    const st = await hypervisorFor(resume.vmid).getVmStatus({ vmid: resume.vmid }).catch(() => null);
     if (st) {
       const payload = {
         ...job.payload,
@@ -399,7 +399,7 @@ export async function retryFailedApps(jobId, { actor, appIds } = {}) {
     throw err;
   }
 
-  const resource = (job.resources || []).find((r) => Number.isFinite(Number(r.vmid)) && r.ip);
+  const resource = (job.resources || []).find((r) => toResourceId(r.vmid) != null && r.ip);
   if (!resource?.ip) {
     const err = new Error("Guest IP not available — full retry required");
     err.status = 400;
@@ -440,18 +440,18 @@ export async function retryFailedApps(jobId, { actor, appIds } = {}) {
 
   const ansibleCfg = ansibleServiceConfig();
   // Blueprints use Ansible settings service account, never the portal form user.
-  if (!ansibleCfg.forgePrivateKey && !(ansibleCfg.serviceUser && ansibleCfg.servicePassword)) {
+  if (!ansibleCfg.nexusForgePrivateKey && !(ansibleCfg.serviceUser && ansibleCfg.servicePassword)) {
     throw new Error(
-      "No Ansible SSH credentials for blueprints. Set the service user and Forge deploy key under Admin → Automation → Ansible.",
+      "No Ansible SSH credentials for blueprints. Set the service user and Nexus Forge deploy key under Admin → Automation → Ansible.",
     );
   }
   const sshOpts = {
     host: resource.ip,
     port: 22,
     username: ansibleCfg.serviceUser,
-    ...(ansibleCfg.forgePrivateKey
+    ...(ansibleCfg.nexusForgePrivateKey
       ? {
-          privateKey: ansibleCfg.forgePrivateKey,
+          privateKey: ansibleCfg.nexusForgePrivateKey,
           ...(ansibleCfg.servicePassword ? { password: ansibleCfg.servicePassword } : {}),
         }
       : { password: ansibleCfg.servicePassword }),

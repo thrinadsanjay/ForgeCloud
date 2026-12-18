@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { extendResource } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import { resourceLabel } from "../lib/resourceId.js";
 
 // Renew / extend a resource's expiry. Owners always submit an approval request
 // for admins/approvers. Admins can apply immediately (ops shortcut).
@@ -57,7 +58,7 @@ export default function ExtendExpiryModal({ resource, onClose, onSaved }) {
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal-card">
         <div className="modal-header">
-          <h3>Renew {resource.name || `VMID ${resource.vmid}`}</h3>
+          <h3>Renew {resource.name || resourceLabel(resource.vmid)}</h3>
           <button className="close-btn" onClick={onClose}>×</button>
         </div>
 

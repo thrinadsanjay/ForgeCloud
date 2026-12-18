@@ -3,12 +3,17 @@ import {
   getProxmoxStatus,
   getK3sStatus,
   getDockerStatus,
+  getKvmStatus,
+  getComputeStatus,
 } from "../api/client.js";
 
 const FETCHERS = {
   proxmox: getProxmoxStatus,
   k3s: getK3sStatus,
   docker: getDockerStatus,
+  kvm: getKvmStatus,
+  // VMs: Proxmox or any KVM host
+  compute: getComputeStatus,
 };
 
 /**
@@ -61,7 +66,7 @@ export default function useProviderHealth(provider) {
         hosts,
       });
     } catch (e) {
-      const labels = { proxmox: "Proxmox", k3s: "Kubernetes", docker: "Docker" };
+      const labels = { proxmox: "Proxmox", k3s: "Kubernetes", docker: "Docker", kvm: "KVM", compute: "Compute" };
       setState({
         status: "ready",
         ok: false,

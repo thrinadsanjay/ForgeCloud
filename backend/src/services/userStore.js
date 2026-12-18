@@ -43,7 +43,7 @@ export async function hydrateUsers() {
 
 export async function ensureAdminSeed() {
   if (users.length > 0) return;
-  const adminPass = process.env.FORGE_ADMIN_PASSWORD || process.env.SSP_ADMIN_PASSWORD || "admin123";
+  const adminPass = process.env.NEXUS_FORGE_ADMIN_PASSWORD || process.env.SSP_ADMIN_PASSWORD || "admin123";
   const user = {
     id: nanoid(8),
     username: "admin",

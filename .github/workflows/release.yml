@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE_PREFIX: ghcr.io/thrinadsanjay/forgecloud
+  IMAGE_PREFIX: ghcr.io/thrinadsanjay
   PLATFORMS: linux/amd64
 
 jobs:
@@ -42,11 +42,17 @@ jobs:
         run: |
           find backend/src -name '*.js' -print0 | xargs -0 -n1 node --check
           sh -n build.sh
+      - name: Unit tests (backend)
+        working-directory: backend
+        run: |
+          npm ci --no-audit --no-fund
+          npx prisma generate
+          npm test
       - name: Check the release files (placeholder digests)
         run: |
           zero="sha256:$(printf '0%.0s' $(seq 64))"
           args=()
-          for name in forge; do args+=(--image "$name=ghcr.io/example/check-$name:ci@$zero"); done
+          for name in nexus-forge; do args+=(--image "$name=ghcr.io/example/check-$name:ci@$zero"); done
           python3 deploy/render-release.py --out "$RUNNER_TEMP/release" "${args[@]}"
 
   image:
@@ -60,7 +66,7 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - name: forge
+          - name: nexus-forge
             context: .
             dockerfile: ./Dockerfile
             prebuild: "sh ./build.sh --artifacts-only"
@@ -83,7 +89,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}
+          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.name }}
           tags: |
             type=sha,prefix=sha-,format=short
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/development' }}
@@ -91,7 +97,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=pr
           labels: |
-            org.opencontainers.image.title=forgecloud-${{ matrix.name }}
+            org.opencontainers.image.title=${{ matrix.name }}
       - name: Build and push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -112,7 +118,7 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p digests
-          echo "${{ matrix.name }}=${IMAGE_PREFIX}-${{ matrix.name }}:sha-${GITHUB_SHA::7}@${DIGEST}" > "digests/${{ matrix.name }}"
+          echo "${{ matrix.name }}=${IMAGE_PREFIX}/${{ matrix.name }}:sha-${GITHUB_SHA::7}@${DIGEST}" > "digests/${{ matrix.name }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:

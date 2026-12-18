@@ -24,7 +24,7 @@
         content: |
           <?php
           header('Content-Type: text/plain');
-          echo "Forge LEMP blueprint ready\n";
+          echo "Nexus Forge LEMP blueprint ready\n";
           echo "PHP " . PHP_VERSION . "\n";
 
     - name: Configure Nginx default site for PHP-FPM
@@ -81,7 +81,7 @@
         content: |
           <?php
           header('Content-Type: text/plain');
-          echo "Forge LEMP blueprint ready\n";
+          echo "Nexus Forge LEMP blueprint ready\n";
           echo "PHP " . PHP_VERSION . "\n";
 
     - name: Enable services

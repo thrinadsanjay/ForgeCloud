@@ -319,7 +319,7 @@ a { color: var(--accent); text-decoration: none; }
   padding: 8px 1px 0;
 }
 
-.pref-toggle-row .forge-toggle-wrap {
+.pref-toggle-row .nexus-forge-toggle-wrap {
   width: auto;
   flex: none;
 }
@@ -7090,7 +7090,7 @@ textarea.control-textarea {
 }
 .set-tag.on { color: var(--success, #1a8a4d); background: color-mix(in srgb, var(--success, #2ecc71) 16%, transparent); }
 
-/* Switch (legacy alias — prefer .forge-toggle) */
+/* Switch (legacy alias — prefer .nexus-forge-toggle) */
 .switch {
   flex-shrink: 0;
   width: 42px; height: 24px;
@@ -7113,38 +7113,38 @@ textarea.control-textarea {
 }
 .switch.on .switch-knob { transform: translateX(18px); }
 
-/* ---------- Forge toggles (contextual variants) ---------- */
-.forge-toggle-wrap {
+/* ---------- Nexus Forge toggles (contextual variants) ---------- */
+.nexus-forge-toggle-wrap {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
-.forge-toggle-wrap.has-copy {
+.nexus-forge-toggle-wrap.has-copy {
   width: 100%;
   justify-content: space-between;
   align-items: flex-start;
 }
-.forge-toggle-copy {
+.nexus-forge-toggle-copy {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
   flex: 1;
 }
-.forge-toggle-label {
+.nexus-forge-toggle-label {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   cursor: default;
 }
-.forge-toggle-desc {
+.nexus-forge-toggle-desc {
   font-size: 12px;
   color: var(--ink-2);
   line-height: 1.35;
 }
 
-.forge-toggle {
+.nexus-forge-toggle {
   flex-shrink: 0;
   border: none;
   padding: 0;
@@ -7152,16 +7152,16 @@ textarea.control-textarea {
   cursor: pointer;
   line-height: 0;
 }
-.forge-toggle:disabled {
+.nexus-forge-toggle:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.forge-toggle:focus-visible .forge-toggle-track {
+.nexus-forge-toggle:focus-visible .nexus-forge-toggle-track {
   outline: 2px solid color-mix(in srgb, var(--brand) 55%, transparent);
   outline-offset: 2px;
 }
 
-.forge-toggle-track {
+.nexus-forge-toggle-track {
   position: relative;
   display: block;
   width: 44px;
@@ -7171,11 +7171,11 @@ textarea.control-textarea {
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
   transition: background 0.2s ease, box-shadow 0.2s ease;
 }
-.forge-toggle-sm .forge-toggle-track {
+.nexus-forge-toggle-sm .nexus-forge-toggle-track {
   width: 36px;
   height: 20px;
 }
-.forge-toggle-knob {
+.nexus-forge-toggle-knob {
   position: absolute;
   top: 3px;
   left: 3px;
@@ -7186,56 +7186,56 @@ textarea.control-textarea {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
   transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.2s ease;
 }
-.forge-toggle-sm .forge-toggle-knob {
+.nexus-forge-toggle-sm .nexus-forge-toggle-knob {
   width: 14px;
   height: 14px;
   top: 3px;
   left: 3px;
 }
-.forge-toggle.on .forge-toggle-knob { transform: translateX(18px); }
-.forge-toggle-sm.on .forge-toggle-knob { transform: translateX(16px); }
+.nexus-forge-toggle.on .nexus-forge-toggle-knob { transform: translateX(18px); }
+.nexus-forge-toggle-sm.on .nexus-forge-toggle-knob { transform: translateX(16px); }
 
 /* rail — settings default */
-.forge-toggle-rail.on .forge-toggle-track {
+.nexus-forge-toggle-rail.on .nexus-forge-toggle-track {
   background: var(--brand);
 }
 
 /* glow — provision */
-.forge-toggle-glow .forge-toggle-track {
+.nexus-forge-toggle-glow .nexus-forge-toggle-track {
   background: color-mix(in srgb, var(--ink-2) 22%, #ebe4dc);
 }
-.forge-toggle-glow.on .forge-toggle-track {
+.nexus-forge-toggle-glow.on .nexus-forge-toggle-track {
   background: linear-gradient(135deg, #e67e22, #d35400);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.25),
     0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
 }
-.forge-toggle-glow.on .forge-toggle-knob {
+.nexus-forge-toggle-glow.on .nexus-forge-toggle-knob {
   background: #fff8f0;
 }
 
 /* danger — risky */
-.forge-toggle-danger.on .forge-toggle-track {
+.nexus-forge-toggle-danger.on .nexus-forge-toggle-track {
   background: linear-gradient(135deg, #e74c3c, #c0392b);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
-.forge-toggle-danger.on .forge-toggle-knob {
+.nexus-forge-toggle-danger.on .nexus-forge-toggle-knob {
   box-shadow: 0 1px 4px rgba(192, 57, 43, 0.45);
 }
 
 /* ok — enable / healthy */
-.forge-toggle-ok.on .forge-toggle-track {
+.nexus-forge-toggle-ok.on .nexus-forge-toggle-track {
   background: linear-gradient(135deg, #27ae60, #1e8449);
 }
-.forge-toggle-ok .forge-toggle-track {
+.nexus-forge-toggle-ok .nexus-forge-toggle-track {
   border-radius: 8px;
 }
-.forge-toggle-ok .forge-toggle-knob {
+.nexus-forge-toggle-ok .nexus-forge-toggle-knob {
   border-radius: 6px;
 }
 
 /* capsule — prefs with On/Off */
-.forge-toggle-capsule .forge-toggle-track {
+.nexus-forge-toggle-capsule .nexus-forge-toggle-track {
   width: 52px;
   height: 24px;
   border-radius: 7px;
@@ -7243,11 +7243,11 @@ textarea.control-textarea {
   border: 1px solid var(--line);
   box-shadow: none;
 }
-.forge-toggle-capsule.on .forge-toggle-track {
+.nexus-forge-toggle-capsule.on .nexus-forge-toggle-track {
   background: color-mix(in srgb, var(--brand) 18%, var(--surface));
   border-color: color-mix(in srgb, var(--brand) 45%, var(--line));
 }
-.forge-toggle-capsule .forge-toggle-knob {
+.nexus-forge-toggle-capsule .nexus-forge-toggle-knob {
   top: 2px;
   left: 2px;
   width: 18px;
@@ -7255,11 +7255,11 @@ textarea.control-textarea {
   border-radius: 5px;
   background: var(--ink-2);
 }
-.forge-toggle-capsule.on .forge-toggle-knob {
+.nexus-forge-toggle-capsule.on .nexus-forge-toggle-knob {
   transform: translateX(28px);
   background: var(--brand);
 }
-.forge-toggle-caption {
+.nexus-forge-toggle-caption {
   position: absolute;
   inset: 0;
   display: flex;
@@ -7273,14 +7273,14 @@ textarea.control-textarea {
   color: var(--ink-3);
   pointer-events: none;
 }
-.forge-toggle-caption.is-on {
+.nexus-forge-toggle-caption.is-on {
   justify-content: flex-start;
   padding: 0 0 0 7px;
   color: var(--brand-dark, var(--brand));
 }
 
 /* square — admin / catalog */
-.forge-toggle-square .forge-toggle-track {
+.nexus-forge-toggle-square .nexus-forge-toggle-track {
   width: 40px;
   height: 22px;
   border-radius: 4px;
@@ -7288,11 +7288,11 @@ textarea.control-textarea {
   border: 1px solid var(--line);
   box-shadow: none;
 }
-.forge-toggle-square.on .forge-toggle-track {
+.nexus-forge-toggle-square.on .nexus-forge-toggle-track {
   background: color-mix(in srgb, var(--ink) 88%, var(--brand));
   border-color: transparent;
 }
-.forge-toggle-square .forge-toggle-knob {
+.nexus-forge-toggle-square .nexus-forge-toggle-knob {
   top: 2px;
   left: 2px;
   width: 16px;
@@ -7301,7 +7301,7 @@ textarea.control-textarea {
   box-shadow: none;
   border: 1px solid color-mix(in srgb, var(--ink-2) 25%, transparent);
 }
-.forge-toggle-square.on .forge-toggle-knob {
+.nexus-forge-toggle-square.on .nexus-forge-toggle-knob {
   transform: translateX(18px);
   border-color: transparent;
 }
@@ -11636,3 +11636,36 @@ button.linkish {
   text-underline-offset: 2px;
 }
 
+
+/* --- VM console (noVNC) --- */
+.console-modal { width: 1060px; height: 720px; }
+.console-screen { flex: 1; position: relative; overflow: hidden; background: #0d1320; }
+.console-status {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: #94a3b8; font-family: var(--font-mono); font-size: 13px; padding: 24px; text-align: center;
+}
+.console-cad-btn {
+  background: #1f2a40; color: #e2e8f0; border: 1px solid #29344a; border-radius: 6px;
+  font-family: var(--font-mono); font-size: 11.5px; padding: 3px 8px; cursor: pointer;
+}
+.console-cad-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Provider badge (Proxmox / KVM) on inventory rows and template cards */
+.provider-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line, #d0d7e2);
+  color: var(--muted, #5b6474); background: transparent; white-space: nowrap;
+}
+.provider-badge-kvm { color: #7c3aed; border-color: rgba(124, 58, 237, 0.35); }
+.provider-badge-proxmox { color: #e8590c; border-color: rgba(232, 89, 12, 0.35); }
+
+/* KVM host pre-flight checklist */
+.kvm-checklist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.kvm-checklist li { display: grid; grid-template-columns: 52px 110px 1fr; gap: 6px; align-items: baseline; }
+.kvm-checklist .badge { justify-self: start; }
+
+/* Backup sets list in the backup modal (KVM) */
+.backup-sets-table th, .backup-sets-table td { padding: 8px 8px; font-size: 13px; }
+.backup-sets-table .btn-sm { padding: 4px 8px; }
+.ch-modal.backup-modal-kvm { max-width: 620px; }

@@ -80,8 +80,8 @@ const SECTION_META = {
   },
   ansible: {
     title: "Ansible",
-    summary: "Forge runs initial_setup on Linux guests over SSH after boot.",
-    docs: "Enable Ansible, set the service account, and upload or paste Forge deploy keys. Windows guests are not supported yet.",
+    summary: "Nexus Forge runs initial_setup on Linux guests over SSH after boot.",
+    docs: "Enable Ansible, set the service account, and upload or paste Nexus Forge deploy keys. Windows guests are not supported yet.",
   },
   internal: {
     title: "Internal Provisioning",
@@ -95,7 +95,7 @@ const SECTION_META = {
   },
   ai: {
     title: "AI Assistant",
-    summary: "Powers Forge Assist chat and sizing suggestions.",
+    summary: "Powers Nexus Forge Assist chat and sizing suggestions.",
     docs: "Choose a provider, model, and credentials.",
   },
   servicenow: {
@@ -608,7 +608,7 @@ function AnsibleContentPanel() {
     setError("");
     try {
       await downloadAnsibleContentTemplate();
-      setNotice("Downloaded forge-ansible-content-template.tar.gz");
+      setNotice("Downloaded nexus-forge-ansible-content-template.tar.gz");
     } catch (e) {
       setError(e.response?.data?.error || e.message);
     } finally {
@@ -741,7 +741,7 @@ function AnsibleView({ group, form, onChange, actions }) {
   const f = (key) => fmap[key];
   const user = f("ANSIBLE_SERVICE_USER");
   const pass = f("ANSIBLE_SERVICE_PASSWORD");
-  const priv = f("ANSIBLE_FORGE_PRIVATE_KEY");
+  const priv = f("ANSIBLE_NEXUS_FORGE_PRIVATE_KEY");
 
   const resetDefaults = () => {
     for (const field of group.fields || []) {
@@ -791,7 +791,7 @@ function AnsibleView({ group, form, onChange, actions }) {
                     id={`set-${user.key}`}
                     className="control-input"
                     value={form[user.key] ?? ""}
-                    placeholder={user.placeholder || "forge"}
+                    placeholder={user.placeholder || "nexus-forge"}
                     autoComplete="off"
                     onChange={(e) => onChange(user.key, e.target.value)}
                   />
@@ -834,8 +834,8 @@ function AnsibleView({ group, form, onChange, actions }) {
               onChange={onChange}
             />
             <AnsiblePubkeyField
-              field={f("ANSIBLE_FORGE_PUBLIC_KEY")}
-              value={form.ANSIBLE_FORGE_PUBLIC_KEY}
+              field={f("ANSIBLE_NEXUS_FORGE_PUBLIC_KEY")}
+              value={form.ANSIBLE_NEXUS_FORGE_PUBLIC_KEY}
               onChange={onChange}
             />
 
@@ -887,7 +887,7 @@ function AnsibleView({ group, form, onChange, actions }) {
               </div>
             )}
 
-            <AnsibleToggle field={f("ANSIBLE_REMOVE_FORGE_KEY")} form={form} onChange={onChange} />
+            <AnsibleToggle field={f("ANSIBLE_REMOVE_NEXUS_FORGE_KEY")} form={form} onChange={onChange} />
           </>
         )}
       </SectionCard>
@@ -1085,7 +1085,7 @@ function AiView({ group, form, onChange, actions }) {
 
   return (
     <div className="pc-stack">
-      <SectionCard title="Provider" description="Choose how Forge Assist talks to a model.">
+      <SectionCard title="Provider" description="Choose how Nexus Forge Assist talks to a model.">
         <div className="pc-provider-grid">
           {AI_PROVIDERS.map((p) => (
             <button

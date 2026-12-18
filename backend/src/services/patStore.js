@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { prisma, fireAndForget } from "../db/client.js";
 
-const TOKEN_PREFIX = "forge_pat_";
+const TOKEN_PREFIX = "nexus_forge_pat_";
 const LEGACY_TOKEN_PREFIX = "ssp_pat_";
 
 let pats = [];
