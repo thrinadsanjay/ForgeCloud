@@ -324,6 +324,17 @@ export const backupFileDownloadUrl = (type, vmid, id, volume, path) =>
   api.post(`${filesBase(type, vmid, id)}/download`, { volume, path }).then((r) => r.data.url);
 export const closeBackupFiles = (type, vmid, id) =>
   api.delete(filesBase(type, vmid, id)).then((r) => r.data);
+// Backups page: every guest across providers, and (admins) backups of deleted guests.
+export const getBackupOverview = (fresh = false) =>
+  api.get("/backups/overview", { params: fresh ? { fresh: 1 } : {}, timeout: 2 * 60 * 1000 }).then((r) => r.data);
+export const restoreKvmBackupFrom = (body) =>
+  api.post("/backups/kvm/restore", body, { timeout: 60 * 60 * 1000 }).then((r) => r.data);
+export const deleteKvmBackupAt = (body) => api.post("/backups/kvm/delete", body).then((r) => r.data);
+export const listPveArchives = (vmid, type) =>
+  api.get(`/backups/pve/${vmid}`, { params: { type } }).then((r) => r.data.archives);
+export const restorePveArchive = (body) =>
+  api.post("/backups/pve/restore", body, { timeout: 2 * 60 * 60 * 1000 }).then((r) => r.data);
+export const deletePveArchive = (volid) => api.post("/backups/pve/delete", { volid }).then((r) => r.data);
 export const syncBackupsOffsite = (type, vmid) =>
   api.post(`/resources/${type}/${vmid}/backups/offsite-sync`).then((r) => r.data);
 

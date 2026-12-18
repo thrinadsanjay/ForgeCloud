@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import path from "path";
-import { exec, writeFile } from "./sshExec.js";
+import { exec, writeFile, openReadStream, writeStream, watchIdle } from "./sshExec.js";
+import { getKvmHost, enabledKvmHosts } from "./kvmHostStore.js";
+import { getBackupTarget } from "../../services/backupTargetStore.js";
 import { buildDomainXml, buildVolumeXml, xmlEscape } from "./domainXml.js";
 import {
   virsh, kvmContext, readMeta, domState, domStats, sanitizeDomName, waitForState,
@@ -9,6 +11,7 @@ import {
 import { kvmRef } from "../refs.js";
 import {
   offsiteTargetFor, remoteListing, forgetRemoteListing, planUploads, uploadSet, downloadSet, deleteRemoteSet,
+  targetCatalog, remoteManifest,
 } from "./kvmOffsite.js";
 
 // KVM backups (roadmap Phase 2). A backup set is a directory on the host:
@@ -836,3 +839,186 @@ export async function restoreBackup({ vmid, id, target = "new", hostname, start 
     busy.delete(uuid);
   }
 }
+
+// --- catalog: every backup on every host and off-site target ---------------------------------
+//
+// For the Backups page, including backups whose guest was deleted ("orphans").
+// One SSH call per host lists its domains and its whole backup directory, so a
+// host that does not answer is known as such and its guests are not mistaken
+// for deleted ones.
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const CATALOG_SCRIPT = [
+  'bd="$1"; uri="$2"',
+  'echo "@@DOMAINS"',
+  'if ! virsh -q -c "$uri" list --all --uuid; then echo "@@DOMERR"; fi',
+  'echo "@@ENDDOMAINS"',
+  '[ -n "$bd" ] && [ -d "$bd" ] || exit 0',
+  'for g in "$bd"/*/; do',
+  '  [ -d "$g" ] || continue',
+  '  u=$(basename "$g")',
+  '  echo "@@GUEST $u"',
+  '  for s in "$g"*/; do',
+  '    [ -d "$s" ] || continue',
+  '    echo "@@SET $(basename "$s")"',
+  '    echo "@@SIZE $(du -sb "$s" 2>/dev/null | cut -f1)"',
+  '    if [ -f "$s/backup.json" ]; then printf "@@MANIFEST "; tr -d "\\n" < "$s/backup.json"; echo; fi',
+  '  done',
+  'done',
+].join("\n");
+
+/** Parse the catalog script: { domains: Set<uuid> | null (listing failed), guests: Map<uuid, sets> }. */
+export function parseHostCatalog(text) {
+  const lines = String(text || "").split("\n");
+  const end = lines.indexOf("@@ENDDOMAINS");
+  const domLines = lines.slice(lines.indexOf("@@DOMAINS") + 1, end < 0 ? lines.length : end);
+  const domains = domLines.includes("@@DOMERR") || end < 0
+    ? null
+    : new Set(domLines.map((l) => l.trim().toLowerCase()).filter((l) => UUID_RE.test(l)));
+  const guests = new Map();
+  let uuid = null;
+  let chunk = [];
+  const flush = () => { if (uuid) guests.set(uuid, parseBackupList(chunk.join("\n"))); };
+  for (const line of lines.slice(end < 0 ? lines.length : end + 1)) {
+    if (line.startsWith("@@GUEST ")) {
+      flush();
+      const u = line.slice(8).trim();
+      uuid = UUID_RE.test(u) ? u : null;
+      chunk = [];
+    } else if (uuid) chunk.push(line);
+  }
+  flush();
+  return { domains, guests };
+}
+
+export async function hostCatalog(host) {
+  const { stdout } = await exec(host, ["sh", "-c", CATALOG_SCRIPT, "sh", host.backupDir || "", host.libvirtUri || "qemu:///system"], { timeoutMs: 120_000 });
+  return parseHostCatalog(stdout);
+}
+
+/**
+ * Where a set lives, for actions on backups without a guest:
+ * { kind: "host", hostId } or { kind: "offsite", targetId }.
+ */
+function sourceOf(source) {
+  if (source?.kind === "host") {
+    const host = getKvmHost(String(source.hostId || ""));
+    if (!host) throw badRequest("KVM host not found", 404);
+    requireBackupDir(host);
+    return { kind: "host", host, label: host.name };
+  }
+  if (source?.kind === "offsite") {
+    const target = getBackupTarget(String(source.targetId || ""));
+    if (!target) throw badRequest("Off-site target not found", 404);
+    return { kind: "offsite", target, label: target.name };
+  }
+  throw badRequest('source must be { kind: "host", hostId } or { kind: "offsite", targetId }');
+}
+
+async function setsAt(src, uuid) {
+  return src.kind === "host" ? listSets(src.host, uuid) : remoteSets(src.target, uuid, { fresh: true });
+}
+
+/** Copy one complete set from one KVM host to another (streamed through Nexus Forge). */
+async function copySetBetweenHosts(srcHost, dstHost, uuid, set, entry) {
+  const from = setDir(srcHost, uuid, set.id);
+  const to = setDir(dstHost, uuid, set.id);
+  await exec(dstHost, ["rm", "-rf", "--", to]);
+  await exec(dstHost, ["mkdir", "-p", to]);
+  const files = [...(set.disks || []).map((d) => d.file), "domain.xml", "backup.json"];
+  try {
+    for (const file of files) {
+      if (!/^(?:[a-z]{2,4}\.qcow2|domain\.xml|backup\.json)$/.test(file)) throw new Error(`Unexpected file in backup: ${file}`);
+      if (entry) entry.state = `copying ${set.id}/${file} from ${srcHost.name}`;
+      const { stream, size } = await openReadStream(srcHost, `${from}/${file}`);
+      watchIdle(stream, 120_000, `${from}/${file}`);
+      const written = await writeStream(dstHost, `${to}/${file}`, stream);
+      if (written !== size) throw new Error(`Copy of ${file} is incomplete: ${written} of ${size} bytes`);
+    }
+  } catch (err) {
+    await exec(dstHost, ["rm", "-rf", "--", to], { check: false }).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * Restore backup `id` of guest `uuid` from any source (a host's backup
+ * directory or an off-site target) as a new guest on KVM host `targetHostId`.
+ * Works when the guest no longer exists. The chain is copied to the target
+ * host's backup directory first; what is already there is reused.
+ */
+export async function restoreFromSource({ source, uuid, id, targetHostId, hostname, start = true }) {
+  if (!UUID_RE.test(String(uuid))) throw badRequest("Invalid guest uuid");
+  if (!isBackupId(id)) throw badRequest("Invalid backup id");
+  const src = sourceOf(source);
+  const dst = getKvmHost(String(targetHostId || ""));
+  if (!dst) throw badRequest("Target KVM host not found", 404);
+  requireBackupDir(dst);
+  const entry = claim(uuid, "restore");
+  try {
+    return await enqueue(dst.id, async () => {
+      entry.state = "running";
+      const available = await setsAt(src, uuid);
+      const byId = new Map(available.filter((x) => x.complete).map((x) => [x.id, x]));
+      if (!byId.has(id)) throw badRequest(`Backup ${id} is not complete at ${src.label}`, 404);
+      const chain = [id, ...ancestors(available, id)];
+      const missing = chain.filter((x) => !byId.has(x));
+      if (missing.length) throw badRequest(`Backup ${id} builds on ${missing[0]}, which is not at ${src.label}`, 409);
+      const here = new Set((await listSets(dst, uuid)).filter((x) => x.complete).map((x) => x.id));
+      const need = [...chain].reverse().filter((x) => !here.has(x)); // parents first
+      for (const [i, x] of need.entries()) {
+        if (src.kind === "host" && src.host.id === dst.id) break; // already here
+        entry.state = `fetching ${i + 1}/${need.length} from ${src.label}`;
+        if (src.kind === "offsite") {
+          const dir = setDir(dst, uuid, x);
+          await exec(dst, ["rm", "-rf", "--", dir]);
+          await downloadSet(src.target, dst, uuid, dir, byId.get(x));
+        } else {
+          await copySetBetweenHosts(src.host, dst, uuid, byId.get(x), entry);
+        }
+      }
+      entry.state = "restoring";
+      const result = await restoreAsNew(dst, uuid, id, { hostname, start });
+      return { ...result, fetched: src.kind === "host" && src.host.id === dst.id ? [] : need, host: dst.name };
+    });
+  } finally {
+    busy.delete(uuid);
+  }
+}
+
+/** Delete one set at a source (refused while newer sets there build on it). */
+export async function deleteFromSource({ source, uuid, id }) {
+  if (!UUID_RE.test(String(uuid))) throw badRequest("Invalid guest uuid");
+  if (!isBackupId(id)) throw badRequest("Invalid backup id");
+  const src = sourceOf(source);
+  if (busy.get(uuid)) throw badRequest("Wait for the running backup or restore of this guest to finish", 409);
+  const sets = await setsAt(src, uuid);
+  if (!sets.some((x) => x.id === id)) throw badRequest("Backup not found", 404);
+  const deps = dependents(sets, id);
+  if (deps.length) throw badRequest(`${deps.length} newer incremental backup(s) build on this one. Delete them first.`, 409);
+  if (src.kind === "host") {
+    await beforeRemoval(src.host, uuid, [id]);
+    await exec(src.host, ["rm", "-rf", "--", setDir(src.host, uuid, id)]);
+    await exec(src.host, ["rmdir", "--", guestDir(src.host, uuid)], { check: false });
+  } else {
+    await deleteRemoteSet(src.target, uuid, id);
+  }
+}
+
+/** Delete every set of a guest at a source, newest first (for cleaning up after deleted guests). */
+export async function deleteAllFromSource({ source, uuid }) {
+  if (!UUID_RE.test(String(uuid))) throw badRequest("Invalid guest uuid");
+  const src = sourceOf(source);
+  if (busy.get(uuid)) throw badRequest("Wait for the running backup or restore of this guest to finish", 409);
+  const ids = (await setsAt(src, uuid)).map((x) => x.id).sort().reverse();
+  if (src.kind === "host") {
+    await beforeRemoval(src.host, uuid, ids);
+    await exec(src.host, ["rm", "-rf", "--", guestDir(src.host, uuid)]);
+  } else {
+    for (const x of ids) await deleteRemoteSet(src.target, uuid, x);
+  }
+  return ids;
+}
+
+export { targetCatalog, remoteManifest, enabledKvmHosts };
