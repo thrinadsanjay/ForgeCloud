@@ -185,6 +185,100 @@ export async function writeFile(host, remotePath, content) {
   }).finally(release);
 }
 
+function sftpOf(conn) {
+  return new Promise((resolve, reject) => conn.sftp((err, sftp) => (err ? reject(err) : resolve(sftp))));
+}
+
+/**
+ * Stream a file from the host over SFTP: { stream, size }. The SFTP session
+ * closes when the stream ends or fails.
+ */
+export async function openReadStream(host, remotePath) {
+  const entry = await connect(host);
+  touch(host.id);
+  const release = hold(host.id, entry);
+  const sftp = await sftpOf(entry.conn).catch((err) => { release(); throw err; });
+  const size = await new Promise((resolve, reject) => {
+    sftp.stat(remotePath, (err, st) => (err ? reject(Object.assign(err, { message: `${remotePath}: ${err.message}` })) : resolve(st.size)));
+  }).catch((err) => { sftp.end(); release(); throw err; });
+  const stream = sftp.createReadStream(remotePath, { highWaterMark: 256 * 1024 });
+  const end = () => { sftp.end(); release(); };
+  stream.once("close", end);
+  stream.once("error", end);
+  return { stream, size };
+}
+
+/**
+ * Write a readable stream to a file on the host (mode 0600). Streams into
+ * `cat` over an SSH exec channel: ssh2's SFTP write stream stalls after
+ * ~125 MiB. Fails if no data moves for `idleMs`. Resolves with the byte count.
+ */
+export async function writeStream(host, remotePath, readable, { idleMs = 120_000 } = {}) {
+  const entry = await connect(host);
+  const { conn } = entry;
+  touch(host.id);
+  const release = hold(host.id, entry);
+  const command = argvToCommand(["sh", "-c", 'umask 077 && cat > "$1"', "sh", remotePath]);
+  return new Promise((resolve, reject) => {
+    conn.exec(command, (err, ch) => {
+      if (err) return reject(err);
+      let bytes = 0;
+      let stderr = "";
+      let done = false;
+      let idle = null;
+      const finish = (e, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(idle);
+        if (e) {
+          readable.unpipe?.(ch);
+          readable.destroy?.();
+          try { ch.close(); } catch (_) { /* ignore */ }
+          reject(e);
+        } else resolve(value);
+      };
+      const bump = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => finish(new Error(`Stalled: no data for ${idleMs / 1000}s while writing ${remotePath}`)), idleMs);
+      };
+      bump();
+      let exitCode = null;
+      ch.stderr.on("data", (d) => { stderr += d.toString(); });
+      ch.resume(); // cat prints nothing, but an unread channel never emits "close"
+      ch.on("exit", (code) => { exitCode = code; });
+      ch.on("error", (e) => finish(e));
+      ch.on("close", (code) => {
+        const c = exitCode ?? code;
+        if (c === 0) finish(null, bytes);
+        else if (c == null) finish(new Error(`SSH connection to ${host.name} closed while writing ${remotePath}`));
+        else finish(new Error((stderr.trim() || `exit ${c}`).replace(/^cat:\s*/, "")));
+      });
+      readable.on("data", (d) => { bytes += d.length; bump(); });
+      readable.once("error", (e) => finish(e));
+      readable.pipe(ch); // ends the channel (EOF to cat) when the source ends
+    });
+  }).finally(release);
+}
+
+/** Destroy `stream` if it moves no data for `idleMs`; returns a stop function. */
+export function watchIdle(stream, idleMs, label) {
+  let t = null;
+  const arm = () => {
+    clearTimeout(t);
+    t = setTimeout(() => stream.destroy(new Error(`Stalled: no data for ${idleMs / 1000}s while reading ${label}`)), idleMs);
+  };
+  arm();
+  // Watching must not start the flow: data read before the consumer attaches
+  // (it may still be opening a channel) would be lost.
+  const wasFlowing = stream.readableFlowing === true;
+  stream.on("data", arm);
+  if (!wasFlowing) stream.pause();
+  const stop = () => clearTimeout(t);
+  stream.once("close", stop);
+  stream.once("end", stop);
+  return stop;
+}
+
 /** Open a TCP stream from the host to 127.0.0.1:port on the host (VNC console). */
 export async function forwardLocal(host, port) {
   const entry = await connect(host);

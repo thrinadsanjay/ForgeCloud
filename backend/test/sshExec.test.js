@@ -31,3 +31,15 @@ test("fingerprintOf matches the OpenSSH SHA256 format", () => {
   assert.match(fp, /^SHA256:[A-Za-z0-9+/]{43}$/);
   assert.equal(fp, "SHA256:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ");
 });
+
+test("watchIdle does not start the flow: no data is lost before a consumer attaches", async () => {
+  const { Readable } = await import("node:stream");
+  const { watchIdle } = await import("../src/providers/kvm/sshExec.js");
+  const src = Readable.from([Buffer.from("abc"), Buffer.from("def")], { objectMode: false });
+  const stop = watchIdle(src, 10_000, "test");
+  await new Promise((r) => setTimeout(r, 20)); // a consumer that is slow to attach
+  const chunks = [];
+  for await (const c of src) chunks.push(c);
+  stop();
+  assert.equal(Buffer.concat(chunks).toString(), "abcdef");
+});

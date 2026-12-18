@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getBackupConfig, saveBackupConfig, deleteBackupConfig, runBackupNow,
-  listBackupSets, deleteBackupSet, restoreBackupSet,
+  listBackupSets, deleteBackupSet, restoreBackupSet, syncBackupsOffsite,
 } from "../api/client.js";
 import { useDialog } from "./DialogProvider.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -68,12 +68,16 @@ export default function BackupModal({ resource, onClose, onChanged }) {
   // KVM only: Nexus Forge runs these backups itself, so it can show status and the backup sets.
   const [kvm, setKvm] = useState(null); // { timeZone, nextRunAt, lastRun, running }
   const [sets, setSets] = useState(null);
+  const [offsite, setOffsite] = useState(null); // { target, keepLast, error } when the host copies off-site
+  const [lastOffsite, setLastOffsite] = useState(null);
   const [restore, setRestore] = useState(null); // { id, target, hostname, start }
   const isKvm = !!kvm;
 
   const loadSets = useCallback(() => listBackupSets(type, vmid)
     .then((r) => {
       setSets(r.backups || []);
+      setOffsite(r.offsite || null);
+      setLastOffsite(r.lastOffsite || null);
       setKvm((k) => (k ? { ...k, running: r.running, lastRun: r.lastRun } : k));
       return r;
     })
@@ -181,8 +185,23 @@ export default function BackupModal({ resource, onClose, onChanged }) {
     }
   };
 
+  const syncNow = async () => {
+    setBusy("sync"); setError(""); setNotice("");
+    try {
+      await syncBackupsOffsite(type, vmid);
+      setNotice(`Copying backups to "${offsite?.target}" in the background.`);
+      setKvm((k) => ({ ...k, running: { kind: "backup", state: "off-site copy" } }));
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const removeSet = async (id) => {
-    if (!(await confirm({ title: "Delete backup", message: `Delete the backup from ${fmtStamp(id)}? This can't be undone.`, confirmLabel: "Delete", tone: "danger" }))) return;
+    const set = sets?.find((b) => b.id === id);
+    const where = set?.local && set?.offsite ? " from this host and from the off-site bucket" : set?.offsite && !set?.local ? " from the off-site bucket" : "";
+    if (!(await confirm({ title: "Delete backup", message: `Delete the backup from ${fmtStamp(id)}${where}? This can't be undone.`, confirmLabel: "Delete", tone: "danger" }))) return;
     setBusy(`del:${id}`); setError(""); setNotice("");
     try {
       await deleteBackupSet(type, vmid, id);
@@ -209,9 +228,12 @@ export default function BackupModal({ resource, onClose, onChanged }) {
       if (r.target === "new" && r.hostname.trim()) body.hostname = r.hostname.trim();
       const res = await restoreBackupSet(type, vmid, r.id, body);
       setRestore(null);
-      setNotice(r.target === "new"
+      const fetched = res.downloaded?.length
+        ? ` ${res.downloaded.length} backup set${res.downloaded.length === 1 ? " was" : "s were"} fetched from the off-site bucket first.`
+        : "";
+      setNotice((r.target === "new"
         ? `Restored as a new guest${res.name ? ` (${res.name})` : ""}. It appears in the list with the same owner.`
-        : `${name} now runs from the backup of ${fmtStamp(r.id)}.`);
+        : `${name} now runs from the backup of ${fmtStamp(r.id)}.`) + fetched);
       onChanged?.();
       await loadSets();
     } catch (e) {
@@ -222,6 +244,8 @@ export default function BackupModal({ resource, onClose, onChanged }) {
   };
 
   const working = !!busy;
+  // With an off-site target the state column says where each complete set is stored.
+  const showCopies = !!offsite || !!sets?.some((b) => b.offsite);
   const noStorageMessage = isKvm
     ? (isAdmin
       ? "This KVM host has no backup directory. Set one under Admin → KVM hosts to turn on backups."
@@ -378,8 +402,39 @@ export default function BackupModal({ resource, onClose, onChanged }) {
             <div className="backup-sets" style={{ marginTop: 18 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <h4 style={{ margin: 0 }}>Backups</h4>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={loadSets} disabled={working}>Refresh</button>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {offsite && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={syncNow} disabled={working || !!kvm.running}
+                      title={`Upload any backups missing from "${offsite.target}"`}>
+                      {busy === "sync" ? "Starting…" : "Copy off-site now"}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadSets} disabled={working}>Refresh</button>
+                </div>
               </div>
+              {offsite && (
+                <div className="muted" style={{ fontSize: 12, marginBottom: 8, lineHeight: 1.6 }} data-testid="offsite-status">
+                  Off-site copies go to <strong>{offsite.target}</strong> (keeps the last {offsite.keepLast}).
+                  {lastOffsite && (
+                    <>
+                      {" "}Last copy: {fmtTime(lastOffsite.at)} —{" "}
+                      {lastOffsite.status === "ok"
+                        ? <span className="badge badge-running">OK</span>
+                        : <span className="badge badge-danger" title={lastOffsite.error}>Failed</span>}
+                      {lastOffsite.status === "ok" && (lastOffsite.uploaded?.length || lastOffsite.pruned?.length)
+                        ? <span> ({[
+                          lastOffsite.uploaded?.length ? `${lastOffsite.uploaded.length} uploaded` : "",
+                          lastOffsite.pruned?.length ? `${lastOffsite.pruned.length} pruned` : "",
+                        ].filter(Boolean).join(", ")})</span>
+                        : null}
+                    </>
+                  )}
+                  {lastOffsite?.status !== "ok" && (lastOffsite?.error || offsite.error) && (
+                    <div className="mono" style={{ fontSize: 11.5 }}>{lastOffsite?.error || offsite.error}</div>
+                  )}
+                  {!lastOffsite && offsite.error && <div className="login-error" style={{ marginTop: 4 }}>Can't list the bucket: {offsite.error}</div>}
+                </div>
+              )}
               {sets == null ? (
                 <div className="empty">Loading…</div>
               ) : sets.length === 0 ? (
@@ -388,7 +443,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                 <div style={{ overflowX: "auto" }}>
                 <table className="table table-dense backup-sets-table">
                   <thead>
-                    <tr><th>Taken</th><th>Type</th><th>Size</th><th>State</th><th /></tr>
+                    <tr><th>Taken</th><th>Type</th><th>Size</th><th>{showCopies ? "Stored on" : "State"}</th><th /></tr>
                   </thead>
                   <tbody>
                     {sets.map((b) => (
@@ -399,7 +454,16 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                           {b.mode && b.mode !== "snapshot" ? <span className="muted"> · {b.mode}</span> : null}
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>{fmtSize(b.sizeBytes)}</td>
-                        <td><span className={`badge ${STATE_BADGE[b.state] || "badge-neutral"}`}>{b.state}</span></td>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          {showCopies && b.state === "complete" ? (
+                            <>
+                              {b.local && <span className="badge badge-neutral" title="Complete copy in the host's backup directory">Host</span>}
+                              {b.offsite && <span className="badge badge-running" style={{ marginLeft: b.local ? 4 : 0 }} title="Complete copy in the off-site bucket">Off-site</span>}
+                            </>
+                          ) : (
+                            <span className={`badge ${STATE_BADGE[b.state] || "badge-neutral"}`}>{b.state}</span>
+                          )}
+                        </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap", paddingLeft: 0 }}>
                           {b.state === "complete" && (
                             <button
@@ -433,6 +497,11 @@ export default function BackupModal({ resource, onClose, onChanged }) {
               {restore && (
                 <div className="restore-panel" style={{ marginTop: 12, padding: 12, border: "1px solid var(--line)", borderRadius: 8 }}>
                   <strong>Restore the backup from {fmtStamp(restore.id)}</strong>
+                  {sets?.find((b) => b.id === restore.id)?.local === false && (
+                    <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      This backup is only off-site: it is downloaded to the host first, which can take a while.
+                    </div>
+                  )}
                   <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
                     {isAdmin && (
                       <label style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>

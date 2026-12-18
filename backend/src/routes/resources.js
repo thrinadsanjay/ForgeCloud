@@ -6,7 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { getOwner, removeOwner, allOwners, setOwnerIp, setOwner } from "../services/ownershipStore.js";
 import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired, setDefaultExpiry } from "../services/expiryStore.js";
 import { listBackups as kvmListBackups, deleteBackup as kvmDeleteBackup, restoreBackup as kvmRestoreBackup, activity as kvmActivity, isBackupId } from "../providers/kvm/kvmBackup.js";
-import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, kvmBackupStatus, checkFullEvery } from "../services/kvmBackupScheduler.js";
+import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, startOffsiteSync, kvmBackupStatus, checkFullEvery } from "../services/kvmBackupScheduler.js";
 import { serverTimeZone } from "../services/backupSchedule.js";
 import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
 import { parseKvmRef } from "../providers/refs.js";
@@ -700,7 +700,22 @@ router.get("/resources/:type/:vmid/backups", async (req, res) => {
   if (!(await assertCanManage(req, res, type, id))) return;
   if (rejectProxmoxBackupSets(res, id)) return;
   try {
-    res.json({ backups: await kvmListBackups({ vmid: id }), ...kvmBackupStatus(id) });
+    res.json({ ...(await kvmListBackups({ vmid: id })), ...kvmBackupStatus(id) });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+// Copy the guest's backups to its host's off-site target now (runs in the background).
+router.post("/resources/:type/:vmid/backups/offsite-sync", async (req, res) => {
+  const { type } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) return res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` });
+  if (!(await assertCanManage(req, res, type, id))) return;
+  if (rejectProxmoxBackupSets(res, id)) return;
+  try {
+    startOffsiteSync(id, { actor: req.user });
+    res.status(202).json({ ok: true, queued: true });
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message });
   }
@@ -755,7 +770,7 @@ router.post("/resources/:type/:vmid/backups/:backupId/restore", async (req, res)
       status: "success",
       detail: { backup: backupId, target, newVmid: target === "new" ? result.vmid : undefined },
     });
-    res.json({ ok: true, vmid: result.vmid, name: result.name || null });
+    res.json({ ok: true, vmid: result.vmid, name: result.name || null, downloaded: result.downloaded || [] });
   } catch (err) {
     logAudit({ actor: req.user, action: `${type}.backup.restore`, target: resourceLabel(id), status: "failure", detail: { backup: backupId, target, error: err.message } });
     res.status(err.status || 502).json({ error: err.message });

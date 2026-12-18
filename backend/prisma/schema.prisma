@@ -344,12 +344,36 @@ model KvmHost {
   network        String   @default("default")
   /// Absolute directory on the host for backup sets; empty disables KVM backups.
   backupDir      String   @default("")
+  /// BackupTarget id for off-site copies of this host's backups ("" = none)
+  offsiteTargetId String @default("")
   /// Per-volume template metadata: { "<volume>": { osName, credUser, packageManager, enabled } }
   templates      Json     @default("{}")
   enabled        Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 }
+
+/// Off-site backup target: S3-compatible object storage.
+model BackupTarget {
+  id              String   @id
+  name            String
+  /// s3 (any S3-compatible store)
+  kind            String   @default("s3")
+  /// empty = AWS S3
+  endpoint        String   @default("")
+  region          String   @default("us-east-1")
+  bucket          String
+  prefix          String   @default("")
+  accessKeyId     String
+  secretAccessKey String
+  forcePathStyle  Boolean  @default(true)
+  /// backups to keep per guest (whole incremental chains are kept)
+  keepLast        Int      @default(14)
+  enabled         Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
 
 /// Scheduled backup of one KVM guest (Proxmox schedules live in Proxmox as vzdump jobs).
 model KvmBackupJob {

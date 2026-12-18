@@ -7,6 +7,9 @@ import {
   ignoreError, startVm, SEED_TARGETS, parseBlockList, parseNameList, dropCheckpoints, deleteCheckpoint,
 } from "./kvmDriver.js";
 import { kvmRef } from "../refs.js";
+import {
+  offsiteTargetFor, remoteListing, forgetRemoteListing, planUploads, uploadSet, downloadSet, deleteRemoteSet,
+} from "./kvmOffsite.js";
 
 // KVM backups (roadmap Phase 2). A backup set is a directory on the host:
 //
@@ -255,7 +258,7 @@ export function activity(vmid) {
 
 function claim(uuid, kind) {
   const cur = busy.get(uuid);
-  if (cur) throw badRequest(`A ${cur.kind} of this guest is already ${cur.state || "running"}`, 409);
+  if (cur) throw badRequest(`${/^[aeiou]/i.test(cur.kind) ? "An" : "A"} ${cur.kind} of this guest is already ${cur.state || "running"}`, 409);
   const entry = { kind, state: "queued", startedAt: new Date().toISOString() };
   busy.set(uuid, entry);
   return entry;
@@ -453,6 +456,97 @@ async function doBackup(host, uuid, mode, entry, { incremental = false, fullEver
   }
 }
 
+// --- off-site copies --------------------------------------------------------------------------
+
+async function remoteSets(target, uuid, opts) {
+  return parseBackupList(await remoteListing(target, uuid, opts));
+}
+
+/**
+ * Copy every complete local set that the target lacks (parents first), then
+ * apply the target's retention. Returns { target, uploaded, pruned }.
+ */
+async function syncOffsite(host, uuid, entry = null) {
+  const target = offsiteTargetFor(host);
+  if (!target) return null;
+  const todo = planUploads(await listSets(host, uuid), await remoteSets(target, uuid, { fresh: true }));
+  const uploaded = [];
+  try {
+    for (const s of todo) {
+      if (entry) entry.state = `copying off-site (${uploaded.length + 1}/${todo.length})`;
+      await uploadSet(target, host, uuid, setDir(host, uuid, s.id), s);
+      uploaded.push(s.id);
+    }
+  } finally {
+    forgetRemoteListing(target, uuid);
+  }
+  // Newest first, so a set is never deleted before the sets that build on it.
+  const doomed = pickPrune(await remoteSets(target, uuid, { fresh: true }), target.keepLast)
+    .sort((a, b) => (a.id < b.id ? 1 : -1));
+  for (const s of doomed) await deleteRemoteSet(target, uuid, s.id);
+  return { target: target.name, uploaded, pruned: doomed.map((s) => s.id) };
+}
+
+/**
+ * Copy a guest's backups off-site now (for example after a target was set up).
+ * Not async on purpose: a missing target or a busy guest throws right away, so
+ * the caller can answer the request with the error instead of queueing it.
+ */
+export function syncBackupsOffsite({ vmid }) {
+  const { host, uuid } = kvmContext(vmid);
+  requireBackupDir(host);
+  if (!offsiteTargetFor(host)) throw badRequest(`KVM host "${host.name}" has no off-site backup target`, 409);
+  const entry = claim(uuid, "off-site copy");
+  return enqueue(host.id, async () => {
+    entry.state = "running";
+    return syncOffsite(host, uuid, entry);
+  }).finally(() => busy.delete(uuid));
+}
+
+/**
+ * Make set `id` and every set it builds on complete on the host, downloading
+ * from the off-site target what is missing. Returns the ids downloaded.
+ */
+async function ensureLocal(host, uuid, id, entry) {
+  const local = await listSets(host, uuid);
+  const here = new Set(local.filter((s) => s.complete).map((s) => s.id));
+  const target = offsiteTargetFor(host);
+  const remote = target ? await remoteSets(target, uuid) : [];
+  const all = mergeSets(local, remote);
+  const need = [id, ...ancestors(all, id)].filter((x) => !here.has(x));
+  if (!need.length) return [];
+  if (!target) throw badRequest("Backup not found on the host", 404);
+  const byId = new Map(remote.filter((s) => s.complete).map((s) => [s.id, s]));
+  const missing = need.filter((x) => !byId.has(x));
+  if (missing.length) throw badRequest(`Backup ${missing[0]} is neither on the host nor off-site`, 404);
+  for (const [i, x] of need.entries()) {
+    if (entry) entry.state = `downloading from off-site (${i + 1}/${need.length})`;
+    const dir = setDir(host, uuid, x);
+    await exec(host, ["rm", "-rf", "--", dir]); // drop an incomplete local copy
+    await downloadSet(target, host, uuid, dir, byId.get(x));
+  }
+  return need;
+}
+
+/**
+ * Local and off-site sets as one list. Each set says where it is complete:
+ * local, offsite. Chain fields come from whichever copy has a manifest.
+ */
+export function mergeSets(local, remote) {
+  const out = new Map();
+  for (const s of local) out.set(s.id, { ...s, local: s.complete, offsite: false });
+  for (const r of remote) {
+    const cur = out.get(r.id);
+    if (cur) {
+      cur.offsite = r.complete;
+      if (!cur.complete && r.complete) Object.assign(cur, { ...r, local: false, offsite: true, complete: true });
+    } else {
+      out.set(r.id, { ...r, local: false, offsite: r.complete });
+    }
+  }
+  return [...out.values()].sort((a, b) => (a.id < b.id ? 1 : -1));
+}
+
 /**
  * Back up a guest. Resolves when the backup is finished (or failed); the
  * work is queued behind other backups and restores on the same host.
@@ -466,7 +560,12 @@ export async function runBackup({ vmid, mode = "snapshot", keepLast = null, incr
     return await enqueue(host.id, async () => {
       const manifest = await doBackup(host, uuid, mode, entry, { incremental, fullEvery });
       if (keepLast) await pruneBackups({ vmid, keepLast }).catch((e) => console.warn(`[kvm-backup] prune failed: ${e.message}`));
-      return manifest;
+      // A failed off-site copy does not fail the backup: it is reported next to it.
+      let offsite = null;
+      if (offsiteTargetFor(host)) {
+        offsite = await syncOffsite(host, uuid, entry).catch((e) => ({ target: offsiteTargetFor(host)?.name, error: e.message }));
+      }
+      return { ...manifest, offsite };
     });
   } finally {
     busy.delete(uuid);
@@ -486,27 +585,44 @@ const LIST_SCRIPT = [
   "done",
 ].join("\n");
 
+/**
+ * A guest's backup sets on the host and, if the host has one, on its off-site
+ * target: { backups, offsite: { target, error } | null }.
+ */
 export async function listBackups({ vmid }) {
   const { host, uuid } = kvmContext(vmid);
-  if (!host.backupDir) return [];
-  const sets = await listSets(host, uuid);
+  if (!host.backupDir) return { backups: [], offsite: null };
+  const target = offsiteTargetFor(host);
+  const [local, remote] = await Promise.all([
+    listSets(host, uuid),
+    target ? remoteSets(target, uuid).then((r) => ({ r }), (e) => ({ r: [], error: e.message })) : { r: [] },
+  ]);
+  const sets = mergeSets(local, remote.r);
   const running = busy.get(uuid);
-  return sets.map(({ manifest, ...s }) => ({
-    ...s,
-    dependents: s.complete ? dependents(sets, s.id).length : 0,
-    state: s.complete ? "complete" : (running?.kind === "backup" ? "running" : "incomplete"),
-  }));
+  return {
+    backups: sets.map(({ manifest, ...s }) => ({
+      ...s,
+      dependents: s.complete ? dependents(sets, s.id).length : 0,
+      state: s.complete ? "complete" : (running?.kind === "backup" ? "running" : "incomplete"),
+    })),
+    offsite: target ? { target: target.name, keepLast: target.keepLast, error: remote.error || null } : null,
+  };
 }
 
 export async function deleteBackup({ vmid, id }) {
   const { host, uuid } = kvmContext(vmid);
   const dir = setDir(host, uuid, id);
   if (busy.get(uuid)) throw badRequest("Wait for the running backup or restore of this guest to finish", 409);
-  const deps = dependents(await listSets(host, uuid), id);
+  const target = offsiteTargetFor(host);
+  const local = await listSets(host, uuid);
+  const remote = target ? await remoteSets(target, uuid, { fresh: true }) : [];
+  const deps = dependents(mergeSets(local, remote), id);
   if (deps.length) {
     throw badRequest(`${deps.length} newer incremental backup${deps.length > 1 ? "s build" : " builds"} on this one. Delete ${deps.length > 1 ? "them" : "it"} first.`, 409);
   }
-  await exec(host, ["rm", "-rf", "--", dir]);
+  // Both copies go: a backup deleted here should not come back from off-site.
+  if (local.some((s) => s.id === id)) await exec(host, ["rm", "-rf", "--", dir]);
+  if (remote.some((s) => s.id === id)) await deleteRemoteSet(target, uuid, id);
 }
 
 export async function pruneBackups({ vmid, keepLast }) {
@@ -658,11 +774,16 @@ export async function restoreBackup({ vmid, id, target = "new", hostname, start 
   requireBackupDir(host);
   if (!isBackupId(id)) throw badRequest("Invalid backup id");
   if (!["new", "replace"].includes(target)) throw badRequest('target must be "new" or "replace"');
+  // Before any download: an in-place restore needs the guest stopped.
+  if (target === "replace" && (await domState(host, uuid)) !== "stopped") throw badRequest("Stop the guest before restoring a backup over it", 409);
   const entry = claim(uuid, "restore");
   try {
     return await enqueue(host.id, async () => {
       entry.state = "running";
-      return target === "new" ? restoreAsNew(host, uuid, id, { hostname, start }) : restoreInPlace(host, uuid, id);
+      const downloaded = await ensureLocal(host, uuid, id, entry);
+      entry.state = "running";
+      const result = target === "new" ? await restoreAsNew(host, uuid, id, { hostname, start }) : await restoreInPlace(host, uuid, id);
+      return { ...result, downloaded };
     });
   } finally {
     busy.delete(uuid);

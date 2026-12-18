@@ -138,6 +138,27 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   and quota flow. The copy gets a new UUID, MAC address, hostname and cloud-init instance-id.
   On first boot it also gets a fresh machine-id, so it gets its own DHCP lease. It keeps the
   source's owner and expiry policy.
+* **Off-site copies.** Under **Admin → KVM hosts → Off-site backup targets**, add an
+  S3-compatible bucket (AWS S3, MinIO, Ceph RGW, Backblaze B2, Wasabi…) and pick it as a host's
+  **Off-site copies to**. **Test** checks that the bucket is reachable and writable.
+  * After each backup, Nexus Forge uploads every complete set that the bucket lacks, oldest
+    first, so a parent always lands before the incremental sets that build on it. Objects are
+    keyed `<prefix>/kvm/<guest uuid>/<backup id>/<file>`. `backup.json` goes last and marks a
+    complete copy, as on the host. Incremental files keep their relative backing paths, so a
+    downloaded chain works as is.
+  * Data streams host → Nexus Forge → bucket over the existing SSH connection. The KVM hosts
+    need no S3 tools, and the bucket keys never leave Nexus Forge.
+  * The bucket has its own keep-last (14 by default), separate from the host's, so it can keep a
+    longer history. It is chain-aware in the same way.
+  * The backup list shows where each set is (**Host**, **Off-site**). A restore of a set that is
+    only off-site, or whose chain is partly off-site, downloads the missing sets to the host
+    first. This also works after the host's backup directory was lost. Deleting a set deletes
+    both copies.
+  * A failed upload doesn't fail the backup. The dialog shows the last off-site copy and its
+    error, and admins and the owner are notified. **Copy off-site now** uploads whatever is
+    missing, for example right after a target was assigned.
+  * Give the key only list, get, put and delete on that bucket. Turn on bucket versioning or
+    object lock if the copies must survive a compromised Nexus Forge server.
 
 ### Known limits of Phase 1
 
@@ -152,10 +173,10 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
 
 ### Phase 2: data protection
 Done: full and incremental KVM backups (live, suspend or stop), schedules, chain-aware keep-last
-retention, and restore over the guest or as a new guest (see "Backups and restore" above).
+retention, off-site copies to S3-compatible storage, and restore over the guest or as a new guest (see "Backups and restore" above).
 Still to do:
-* Backup targets beyond a host directory: S3-compatible object storage, or a second host over SSH.
-  Retention by age (keep-daily/weekly/monthly) as well as keep-last.
+* Off-site copies to S3-compatible object storage are done (see above). Still open: a second
+  host over SSH as a target, and retention by age (keep-daily/weekly/monthly) as well as keep-last.
 * File-level restore: mount a backup read-only with `qemu-nbd` or `guestmount` and browse it.
 * One backup page for both providers, with the Proxmox vzdump archives listed and restorable
   from Nexus Forge too.
