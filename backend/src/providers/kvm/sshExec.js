@@ -45,12 +45,26 @@ function drop(hostId, only = null) {
   try { entry.conn.end(); } catch (_) { /* already closed */ }
 }
 
+// An idle connection is closed after IDLE_MS, but never while a command,
+// transfer or forwarded stream is still open on it: that would cut it off.
 function touch(hostId) {
   const entry = pool.get(hostId);
   if (!entry) return;
   clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => drop(hostId), IDLE_MS);
+  entry.timer = setTimeout(() => (entry.active > 0 ? touch(hostId) : drop(hostId, entry)), IDLE_MS);
   entry.timer.unref?.();
+}
+
+/** Count a channel as in use until the returned function is called. */
+function hold(hostId, entry) {
+  entry.active = (entry.active || 0) + 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    entry.active -= 1;
+    touch(hostId);
+  };
 }
 
 /**
@@ -72,7 +86,7 @@ export function connect(host, { allowTofu = false, fresh = false } = {}) {
     ));
   }
   const conn = new Client();
-  const entry = { conn, timer: null, fingerprint: null, ready: null };
+  const entry = { conn, timer: null, fingerprint: null, ready: null, active: 0 };
   entry.ready = new Promise((resolve, reject) => {
     let mismatch = null;
     let settled = false;
@@ -118,8 +132,10 @@ export function disconnect(hostId) {
  */
 export async function exec(host, argv, { input = null, timeoutMs = 120_000, check = true, allowTofu = false } = {}) {
   const command = argvToCommand(argv);
-  const { conn } = await connect(host, { allowTofu });
+  const entry = await connect(host, { allowTofu });
+  const { conn } = entry;
   touch(host.id);
+  const release = hold(host.id, entry);
   const result = await new Promise((resolve, reject) => {
     conn.exec(command, (err, stream) => {
       if (err) return reject(err);
@@ -133,14 +149,20 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
       }, timeoutMs);
       stream.on("data", (d) => out.push(Buffer.from(d)));
       stream.stderr.on("data", (d) => errOut.push(Buffer.from(d)));
-      stream.on("close", (code) => {
+      let exit = null;
+      stream.on("exit", (code, signal) => { exit = { code, signal }; });
+      stream.on("close", () => {
         clearTimeout(timer);
-        resolve({ code: code ?? 0, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(errOut).toString("utf8") });
+        // No exit status: the connection dropped or the command was killed.
+        // Never report that as success with whatever output arrived so far.
+        if (!exit) reject(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
+        else if (exit.code == null) reject(new Error(`${argv[0]} on ${host.name} was killed${exit.signal ? ` by ${exit.signal}` : ""}`));
+        else resolve({ code: exit.code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(errOut).toString("utf8") });
       });
       if (input != null) stream.end(input);
       else stream.end();
     });
-  });
+  }).finally(release);
   if (check && result.code !== 0) {
     const msg = (result.stderr || result.stdout || `exit ${result.code}`).trim().split("\n").slice(-3).join(" ");
     throw Object.assign(new Error(msg.replace(/^error:\s*/i, "")), { code: result.code, stderr: result.stderr });
@@ -154,20 +176,26 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
  * destroying it closes the channel.
  */
 export async function execStream(host, argv) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
   touch(host.id);
+  const release = hold(host.id, entry);
   const command = argvToCommand(argv);
   return new Promise((resolve, reject) => {
-    conn.exec(command, (err, ch) => {
-      if (err) return reject(err);
+    entry.conn.exec(command, (err, ch) => {
+      if (err) {
+        release();
+        return reject(err);
+      }
       const out = new PassThrough();
       let stderr = "";
-      let exitCode = null;
+      let exit = null;
       ch.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
-      ch.on("exit", (code) => { exitCode = code; });
+      ch.on("exit", (code, signal) => { exit = { code, signal }; });
       ch.on("close", () => {
-        if (exitCode && exitCode !== 0) out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || `exit ${exitCode}`));
-        else out.end();
+        release();
+        if (exit?.code === 0) out.end();
+        else if (!exit) out.destroy(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
+        else out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || (exit.code == null ? `killed by ${exit.signal}` : `exit ${exit.code}`)));
       });
       ch.on("data", (d) => { if (!out.write(d)) { ch.pause(); out.once("drain", () => ch.resume()); } });
       out.on("close", () => { try { ch.close(); } catch (_) { /* gone */ } });
@@ -179,7 +207,9 @@ export async function execStream(host, argv) {
 
 /** Write a file on the host over SFTP (mode 0600). */
 export async function writeFile(host, remotePath, content) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
+  const { conn } = entry;
+  const release = hold(host.id, entry);
   await new Promise((resolve, reject) => {
     conn.sftp((err, sftp) => {
       if (err) return reject(err);
@@ -189,7 +219,7 @@ export async function writeFile(host, remotePath, content) {
         else resolve();
       });
     });
-  });
+  }).finally(release);
 }
 
 function sftpOf(conn) {
@@ -201,14 +231,15 @@ function sftpOf(conn) {
  * closes when the stream ends or fails.
  */
 export async function openReadStream(host, remotePath) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
   touch(host.id);
-  const sftp = await sftpOf(conn);
+  const release = hold(host.id, entry);
+  const sftp = await sftpOf(entry.conn).catch((err) => { release(); throw err; });
   const size = await new Promise((resolve, reject) => {
     sftp.stat(remotePath, (err, st) => (err ? reject(Object.assign(err, { message: `${remotePath}: ${err.message}` })) : resolve(st.size)));
-  }).catch((err) => { sftp.end(); throw err; });
+  }).catch((err) => { sftp.end(); release(); throw err; });
   const stream = sftp.createReadStream(remotePath, { highWaterMark: 256 * 1024 });
-  const end = () => sftp.end();
+  const end = () => { sftp.end(); release(); };
   stream.once("close", end);
   stream.once("error", end);
   return { stream, size };
@@ -220,8 +251,10 @@ export async function openReadStream(host, remotePath) {
  * ~125 MiB. Fails if no data moves for `idleMs`. Resolves with the byte count.
  */
 export async function writeStream(host, remotePath, readable, { idleMs = 120_000 } = {}) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
+  const { conn } = entry;
   touch(host.id);
+  const release = hold(host.id, entry);
   const command = argvToCommand(["sh", "-c", 'umask 077 && cat > "$1"', "sh", remotePath]);
   return new Promise((resolve, reject) => {
     conn.exec(command, (err, ch) => {
@@ -253,14 +286,15 @@ export async function writeStream(host, remotePath, readable, { idleMs = 120_000
       ch.on("error", (e) => finish(e));
       ch.on("close", (code) => {
         const c = exitCode ?? code;
-        if (c === 0 || c == null) finish(null, bytes);
+        if (c === 0) finish(null, bytes);
+        else if (c == null) finish(new Error(`SSH connection to ${host.name} closed while writing ${remotePath}`));
         else finish(new Error((stderr.trim() || `exit ${c}`).replace(/^cat:\s*/, "")));
       });
       readable.on("data", (d) => { bytes += d.length; bump(); });
       readable.once("error", (e) => finish(e));
       readable.pipe(ch); // ends the channel (EOF to cat) when the source ends
     });
-  });
+  }).finally(release);
 }
 
 /** Destroy `stream` if it moves no data for `idleMs`; returns a stop function. */
@@ -284,11 +318,17 @@ export function watchIdle(stream, idleMs, label) {
 
 /** Open a TCP stream from the host to 127.0.0.1:port on the host (VNC console). */
 export async function forwardLocal(host, port) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
+  const release = hold(host.id, entry);
   return new Promise((resolve, reject) => {
-    conn.forwardOut("127.0.0.1", 0, "127.0.0.1", Number(port), (err, stream) => {
-      if (err) reject(err);
-      else resolve(stream);
+    entry.conn.forwardOut("127.0.0.1", 0, "127.0.0.1", Number(port), (err, stream) => {
+      if (err) {
+        release();
+        reject(err);
+      } else {
+        stream.once("close", release);
+        resolve(stream);
+      }
     });
   });
 }
