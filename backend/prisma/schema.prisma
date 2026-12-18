@@ -349,6 +349,8 @@ model KvmHost {
   /// Per-volume template metadata: { "<volume>": { osName, credUser, packageManager, enabled } }
   templates      Json     @default("{}")
   enabled        Boolean  @default(true)
+  /// Maintenance mode: no new guests, restores or migrations onto this host.
+  maintenance    Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 }
