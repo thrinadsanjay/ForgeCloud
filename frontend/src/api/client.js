@@ -314,6 +314,16 @@ export const deleteBackupSet = (type, vmid, id) =>
   api.delete(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}`).then((r) => r.data);
 export const restoreBackupSet = (type, vmid, id, body) =>
   api.post(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}/restore`, body, { timeout: 30 * 60 * 1000 }).then((r) => r.data);
+// File-level restore: open a backup for browsing (can take a minute), list folders, download.
+const filesBase = (type, vmid, id) => `/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}/files`;
+export const openBackupFiles = (type, vmid, id) =>
+  api.post(`${filesBase(type, vmid, id)}/open`, {}, { timeout: 10 * 60 * 1000 }).then((r) => r.data);
+export const listBackupFiles = (type, vmid, id, volume, path) =>
+  api.get(filesBase(type, vmid, id), { params: { volume, path }, timeout: 2 * 60 * 1000 }).then((r) => r.data);
+export const backupFileDownloadUrl = (type, vmid, id, volume, path) =>
+  api.post(`${filesBase(type, vmid, id)}/download`, { volume, path }).then((r) => r.data.url);
+export const closeBackupFiles = (type, vmid, id) =>
+  api.delete(filesBase(type, vmid, id)).then((r) => r.data);
 export const syncBackupsOffsite = (type, vmid) =>
   api.post(`/resources/${type}/${vmid}/backups/offsite-sync`).then((r) => r.data);
 

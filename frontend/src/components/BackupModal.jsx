@@ -6,6 +6,7 @@ import {
 import { useDialog } from "./DialogProvider.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import Toggle from "./Toggle.jsx";
+import BackupFileBrowser from "./BackupFileBrowser.jsx";
 
 const errMsg = (e) => e.response?.data?.error || e.message;
 
@@ -26,6 +27,8 @@ function fmtStamp(id) {
     .toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+
+const RUNNING_LABEL = { backup: "Backing up", restore: "Restoring", "off-site copy": "Copying off-site", download: "Downloading" };
 
 const STATE_BADGE = { complete: "badge-running", running: "badge-warn", incomplete: "badge-neutral" };
 
@@ -71,6 +74,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
   const [offsite, setOffsite] = useState(null); // { target, keepLast, error } when the host copies off-site
   const [lastOffsite, setLastOffsite] = useState(null);
   const [restore, setRestore] = useState(null); // { id, target, hostname, start }
+  const [browse, setBrowse] = useState(null); // { id, label } while the file browser is open
   const isKvm = !!kvm;
 
   const loadSets = useCallback(() => listBackupSets(type, vmid)
@@ -358,7 +362,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
               {isKvm && (
                 <div className="muted" style={{ fontSize: 12, margin: "0 0 12px", lineHeight: 1.6 }} data-testid="backup-status">
                   {kvm.running
-                    ? <div><span className="badge badge-warn">{kvm.running.kind === "restore" ? "Restoring" : "Backing up"}</span> {kvm.running.state || "running"}…</div>
+                    ? <div><span className="badge badge-warn">{RUNNING_LABEL[kvm.running.kind] || "Backing up"}</span> {kvm.running.state || "running"}…</div>
                     : null}
                   {kvm.config?.enabled && kvm.nextRunAt && <div>Next run: {fmtTime(kvm.nextRunAt)}</div>}
                   {(kvm.lastRun || kvm.config?.lastRunAt) && (() => {
@@ -469,6 +473,17 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm"
+                              disabled={working}
+                              title="Browse the files in this backup and download some of them"
+                              onClick={() => setBrowse({ id: b.id, label: fmtStamp(b.id) })}
+                            >
+                              Files…
+                            </button>
+                          )}
+                          {b.state === "complete" && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
                               disabled={working || !!kvm.running}
                               onClick={() => setRestore({ id: b.id, target: isAdmin ? "new" : "replace", hostname: "", start: true })}
                             >
@@ -544,6 +559,11 @@ export default function BackupModal({ resource, onClose, onChanged }) {
           )}
         </div>
       </div>
+      {browse && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <BackupFileBrowser resource={resource} backup={browse} onClose={() => setBrowse(null)} />
+        </div>
+      )}
     </div>
   );
 }
