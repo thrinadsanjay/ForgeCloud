@@ -314,6 +314,8 @@ export const deleteBackupSet = (type, vmid, id) =>
   api.delete(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}`).then((r) => r.data);
 export const restoreBackupSet = (type, vmid, id, body) =>
   api.post(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}/restore`, body, { timeout: 30 * 60 * 1000 }).then((r) => r.data);
+export const syncBackupsOffsite = (type, vmid) =>
+  api.post(`/resources/${type}/${vmid}/backups/offsite-sync`).then((r) => r.data);
 
 // --- Tags ---
 export const setResourceTags = (type, vmid, tags) =>
@@ -384,6 +386,13 @@ export const testKvmHostAdmin = (id, acceptFingerprint) =>
 export const forgetKvmHostKeyAdmin = (id) => api.post(`/admin/kvm-hosts/${id}/forget-key`).then((r) => r.data);
 export const checkKvmHostAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/check`, { timeout: 60000 }).then((r) => r.data);
 export const getKvmHostOverviewAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/overview`, { timeout: 60000 }).then((r) => r.data);
+// Off-site backup targets (S3-compatible buckets for KVM backup copies).
+export const listBackupTargetsAdmin = () => api.get("/admin/backup-targets").then((r) => r.data);
+export const createBackupTargetAdmin = (p) => api.post("/admin/backup-targets", p).then((r) => r.data);
+export const updateBackupTargetAdmin = (id, p) => api.put(`/admin/backup-targets/${id}`, p).then((r) => r.data);
+export const deleteBackupTargetAdmin = (id) => api.delete(`/admin/backup-targets/${id}`).then((r) => r.data);
+export const testBackupTargetAdmin = (id, p) =>
+  api.post(`/admin/backup-targets/${id || "new"}/test`, p || {}, { timeout: 60000 }).then((r) => r.data);
 export const listKvmTemplatesAdmin = (id) => api.get(`/admin/kvm-hosts/${id}/templates`, { timeout: 30000 }).then((r) => r.data);
 export const setKvmTemplateAdmin = (id, volume, meta) =>
   api.put(`/admin/kvm-hosts/${id}/templates/${encodeURIComponent(volume)}`, meta).then((r) => r.data);
