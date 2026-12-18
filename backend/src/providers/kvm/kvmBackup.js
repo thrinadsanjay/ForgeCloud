@@ -609,6 +609,17 @@ export async function listBackups({ vmid }) {
   };
 }
 
+// Called before backup sets of a guest are deleted on the host (file browsing closes its mounts).
+const removalHooks = [];
+export function onSetsRemoved(fn) {
+  removalHooks.push(fn);
+}
+async function beforeRemoval(host, uuid, ids) {
+  for (const fn of removalHooks) {
+    await Promise.resolve(fn(host, uuid, ids)).catch((e) => console.warn(`[kvm-backup] before-removal hook failed: ${e.message}`));
+  }
+}
+
 export async function deleteBackup({ vmid, id }) {
   const { host, uuid } = kvmContext(vmid);
   const dir = setDir(host, uuid, id);
@@ -621,7 +632,10 @@ export async function deleteBackup({ vmid, id }) {
     throw badRequest(`${deps.length} newer incremental backup${deps.length > 1 ? "s build" : " builds"} on this one. Delete ${deps.length > 1 ? "them" : "it"} first.`, 409);
   }
   // Both copies go: a backup deleted here should not come back from off-site.
-  if (local.some((s) => s.id === id)) await exec(host, ["rm", "-rf", "--", dir]);
+  if (local.some((s) => s.id === id)) {
+    await beforeRemoval(host, uuid, [id]);
+    await exec(host, ["rm", "-rf", "--", dir]);
+  }
   if (remote.some((s) => s.id === id)) await deleteRemoteSet(target, uuid, id);
 }
 
@@ -629,6 +643,7 @@ export async function pruneBackups({ vmid, keepLast }) {
   const { host, uuid } = kvmContext(vmid);
   // Newest first, so a set is never deleted before the sets that build on it.
   const doomed = pickPrune(await listSets(host, uuid), keepLast).sort((a, b) => (a.id < b.id ? 1 : -1));
+  if (doomed.length) await beforeRemoval(host, uuid, doomed.map((s) => s.id));
   for (const s of doomed) await exec(host, ["rm", "-rf", "--", setDir(host, uuid, s.id)]);
   return doomed.map((s) => s.id);
 }
@@ -656,6 +671,38 @@ async function checkChain(host, uuid, m) {
       throw badRequest(`Backup ${m.id} builds on ${cur.parent}, which is missing or incomplete`, 409);
     }
   }
+}
+
+/**
+ * Make backup set `id` (and the sets it builds on) readable on the host for
+ * file browsing, downloading from off-site what is missing. Returns its disk
+ * files: { manifest, files }.
+ */
+export async function prepareBrowse(host, uuid, id) {
+  if (!isBackupId(id)) throw badRequest("Invalid backup id");
+  requireBackupDir(host);
+  const readLocal = async () => {
+    const m = await readManifest(host, uuid, id);
+    await checkChain(host, uuid, m);
+    return m;
+  };
+  let m;
+  try {
+    m = await readLocal();
+  } catch (e) {
+    if (!offsiteTargetFor(host) || ![404, 409].includes(e.status)) throw e;
+    const entry = claim(uuid, "download");
+    try {
+      await enqueue(host.id, async () => {
+        entry.state = "running";
+        await ensureLocal(host, uuid, id, entry);
+      });
+    } finally {
+      busy.delete(uuid);
+    }
+    m = await readLocal();
+  }
+  return { manifest: m, files: m.disks.map((d) => `${setDir(host, uuid, id)}/${d.file}`) };
 }
 
 // --- restore --------------------------------------------------------------------------------

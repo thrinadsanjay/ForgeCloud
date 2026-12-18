@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import crypto from "crypto";
 import { Client } from "ssh2";
 
@@ -122,18 +123,19 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
   const result = await new Promise((resolve, reject) => {
     conn.exec(command, (err, stream) => {
       if (err) return reject(err);
-      let stdout = "";
+      // Collect bytes and decode once: a chunk can end inside a multi-byte character.
+      const out = [];
+      const errOut = [];
       stream.on("error", reject);
-      let stderr = "";
       const timer = setTimeout(() => {
         try { stream.close(); } catch (_) { /* ignore */ }
         reject(new Error(`Command timed out on ${host.name}: ${argv[0]} ${argv[1] || ""}`));
       }, timeoutMs);
-      stream.on("data", (d) => { stdout += d.toString(); });
-      stream.stderr.on("data", (d) => { stderr += d.toString(); });
+      stream.on("data", (d) => out.push(Buffer.from(d)));
+      stream.stderr.on("data", (d) => errOut.push(Buffer.from(d)));
       stream.on("close", (code) => {
         clearTimeout(timer);
-        resolve({ code: code ?? 0, stdout, stderr });
+        resolve({ code: code ?? 0, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(errOut).toString("utf8") });
       });
       if (input != null) stream.end(input);
       else stream.end();
@@ -144,6 +146,35 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
     throw Object.assign(new Error(msg.replace(/^error:\s*/i, "")), { code: result.code, stderr: result.stderr });
   }
   return result;
+}
+
+/**
+ * Run argv on the host and return its stdout as a readable stream. The stream
+ * fails if the command exits non-zero (with the end of stderr as the message);
+ * destroying it closes the channel.
+ */
+export async function execStream(host, argv) {
+  const { conn } = await connect(host);
+  touch(host.id);
+  const command = argvToCommand(argv);
+  return new Promise((resolve, reject) => {
+    conn.exec(command, (err, ch) => {
+      if (err) return reject(err);
+      const out = new PassThrough();
+      let stderr = "";
+      let exitCode = null;
+      ch.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
+      ch.on("exit", (code) => { exitCode = code; });
+      ch.on("close", () => {
+        if (exitCode && exitCode !== 0) out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || `exit ${exitCode}`));
+        else out.end();
+      });
+      ch.on("data", (d) => { if (!out.write(d)) { ch.pause(); out.once("drain", () => ch.resume()); } });
+      out.on("close", () => { try { ch.close(); } catch (_) { /* gone */ } });
+      ch.end();
+      resolve(out);
+    });
+  });
 }
 
 /** Write a file on the host over SFTP (mode 0600). */

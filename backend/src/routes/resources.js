@@ -6,6 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { getOwner, removeOwner, allOwners, setOwnerIp, setOwner } from "../services/ownershipStore.js";
 import { getExpiry, extendExpiry, removeExpiry, allExpiries, isExpired, setDefaultExpiry } from "../services/expiryStore.js";
 import { listBackups as kvmListBackups, deleteBackup as kvmDeleteBackup, restoreBackup as kvmRestoreBackup, activity as kvmActivity, isBackupId } from "../providers/kvm/kvmBackup.js";
+import { openBrowse, listBrowse, closeBrowse, browseSessions, createDownloadTicket } from "../providers/kvm/kvmFileRestore.js";
 import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, startOffsiteSync, kvmBackupStatus, checkFullEvery } from "../services/kvmBackupScheduler.js";
 import { serverTimeZone } from "../services/backupSchedule.js";
 import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
@@ -700,7 +701,7 @@ router.get("/resources/:type/:vmid/backups", async (req, res) => {
   if (!(await assertCanManage(req, res, type, id))) return;
   if (rejectProxmoxBackupSets(res, id)) return;
   try {
-    res.json({ ...(await kvmListBackups({ vmid: id })), ...kvmBackupStatus(id) });
+    res.json({ ...(await kvmListBackups({ vmid: id })), ...kvmBackupStatus(id), browsing: browseSessions(id) });
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message });
   }
@@ -740,6 +741,64 @@ router.delete("/resources/:type/:vmid/backups/:backupId", async (req, res) => {
 // Restore. target "replace" (owners and admins): the stopped guest gets the
 // backup's disks. target "new" (admins only, since it creates a guest outside
 // the request/quota flow): a copy with a new identity, same owner and expiry policy.
+// --- File-level restore (KVM): browse a backup set and download files or folders ---
+
+// Shared checks for the file routes: valid ids, may manage the guest, KVM only.
+async function fileRouteGuard(req, res) {
+  const { type, backupId } = req.params;
+  const id = toResourceId(req.params.vmid);
+  if (id == null) { res.status(400).json({ error: `Invalid resource id: ${req.params.vmid}` }); return null; }
+  if (!isBackupId(backupId)) { res.status(400).json({ error: "Invalid backup id" }); return null; }
+  if (!(await assertCanManage(req, res, type, id))) return null;
+  if (rejectProxmoxBackupSets(res, id)) return null;
+  return { id, type, backupId };
+}
+
+router.post("/resources/:type/:vmid/backups/:backupId/files/open", async (req, res) => {
+  const g = await fileRouteGuard(req, res);
+  if (!g) return;
+  try {
+    const session = await openBrowse({ vmid: g.id, id: g.backupId });
+    logAudit({ actor: req.user, action: `${g.type}.backup.browse`, target: resourceLabel(g.id), status: "success", detail: { backup: g.backupId } });
+    res.json(session);
+  } catch (err) {
+    logAudit({ actor: req.user, action: `${g.type}.backup.browse`, target: resourceLabel(g.id), status: "failure", detail: { backup: g.backupId, error: err.message } });
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+router.get("/resources/:type/:vmid/backups/:backupId/files", async (req, res) => {
+  const g = await fileRouteGuard(req, res);
+  if (!g) return;
+  try {
+    res.json(await listBrowse({ vmid: g.id, id: g.backupId, volume: req.query.volume, path: req.query.path || "/" }));
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
+// A one-time link (valid for a minute) that the browser opens to download.
+router.post("/resources/:type/:vmid/backups/:backupId/files/download", async (req, res) => {
+  const g = await fileRouteGuard(req, res);
+  if (!g) return;
+  const volume = String(req.body?.volume || "");
+  const filePath = String(req.body?.path || "/");
+  if (filePath.includes("\0") || filePath.length > 4096) return res.status(400).json({ error: "Invalid path" });
+  const ticket = createDownloadTicket(req.user, { vmid: g.id, type: g.type, id: g.backupId, volume, path: filePath });
+  res.json({ url: `/api/backup-files/${ticket}` });
+});
+
+router.delete("/resources/:type/:vmid/backups/:backupId/files", async (req, res) => {
+  const g = await fileRouteGuard(req, res);
+  if (!g) return;
+  try {
+    await closeBrowse({ vmid: g.id, id: g.backupId });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
+
 router.post("/resources/:type/:vmid/backups/:backupId/restore", async (req, res) => {
   const { type, backupId } = req.params;
   const id = toResourceId(req.params.vmid);

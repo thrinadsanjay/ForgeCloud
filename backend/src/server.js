@@ -18,6 +18,7 @@ import k3sRoutes from "./routes/k3s.js";
 import dockerRoutes from "./routes/docker.js";
 import kvmRoutes from "./routes/kvm.js";
 import backupTargetRoutes from "./routes/backupTargets.js";
+import backupFileRoutes from "./routes/backupFiles.js";
 import infraStatusRoutes from "./routes/infraStatus.js";
 import usageRoutes from "./routes/usage.js";
 import notificationRoutes from "./routes/notifications.js";
@@ -43,6 +44,7 @@ app.use(cors());
 app.use(express.json());
 
 app.use("/api", authRoutes);
+app.use("/api", backupFileRoutes); // one-time download tickets, no bearer token
 app.use("/api", apiRoutes);
 app.use("/api", chatRoutes);
 app.use("/api", userRoutes);

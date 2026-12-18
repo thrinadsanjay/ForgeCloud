@@ -754,6 +754,10 @@ if [ -z "$bd" ]; then warn backup-dir "no backup directory set: KVM backups are 
 elif [ -d "$bd" ] && [ -w "$bd" ]; then ok backup-dir "$bd writable, $(df -h "$bd" 2>/dev/null | awk 'NR==2{print $4}') free"
 elif [ -d "$bd" ]; then fail backup-dir "$bd is not writable by $(id -un)"
 else warn backup-dir "$bd does not exist yet (created on the first backup)"; fi
+if command -v guestfish >/dev/null 2>&1 && [ -e /dev/fuse ]; then
+  k=$(ls /boot/vmlinuz* 2>/dev/null | head -1)
+  [ -n "$k" ] && [ -r "$k" ] && ok file-restore "libguestfs present: files can be browsed and downloaded from backups" || warn file-restore "guestfish is installed but no readable kernel in /boot for its appliance; file-level restore will fail (run libguestfs-test-tool)"
+else warn file-restore "file-level restore needs libguestfs and FUSE: apt install libguestfs-tools (or dnf install guestfs-tools)"; fi
 virsh -c "$uri" backup-begin --help >/dev/null 2>&1 && ok live-backup "virsh backup-begin available (live backups without downtime)" || warn live-backup "this libvirt has no backup-begin: running guests are backed up in suspend mode"
 id -nG 2>/dev/null | grep -qw libvirt && ok permissions "$(id -un) is in the libvirt group" || { [ "$(id -u)" = 0 ] && ok permissions "connected as root" || warn permissions "$(id -un) is not in the libvirt group"; }
 `;
