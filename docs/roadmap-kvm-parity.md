@@ -96,7 +96,7 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   attached as a read-only virtio disk: the slim kernels in some minimal cloud images have no
   SATA driver.
 
-## Backups and restore (Phase 2, first part)
+## Backups and restore (Phase 2)
 
 * **Where.** One directory per backup under `<backupDir>/<guest uuid>/<UTC stamp>/`. It holds
   one flattened qcow2 per disk (`vda.qcow2`, `vdb.qcow2`, …), the domain XML, and `backup.json`,
@@ -113,6 +113,24 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   restore at a time and the others wait their turn. A schedule is disabled when its guest or
   host is deleted. Failures notify the admins and the owner and are written to the audit log.
   **Back up now** starts one at once.
+* **Incremental backups** (a switch in the dialog, on by default for new schedules). Each live
+  backup also creates a libvirt checkpoint `nf-<backup id>`, a dirty bitmap in each disk. The
+  next live backup copies only the clusters written since then, often a few MiB instead of the
+  whole disk. Its files are qcow2 overlays whose backing file is the previous backup's file
+  (`../<parent id>/vda.qcow2`), so a backup set is restored by reading its whole chain. After
+  **Full backup every** N backups (7 by default) a new full backup starts a new chain.
+  * Retention keeps the newest N backups *and every backup they build on*, so with chains it can
+    keep more than N sets. A backup that newer ones build on cannot be deleted on its own.
+  * A full backup is taken instead when there is no usable checkpoint. That happens after a
+    snapshot revert, a restore over the guest, a change of disks, the end of a chain, or an
+    unusable bitmap (QEMU crashed); the backup list says why in its manifest (`fullReason`).
+    Suspend- and stop-mode backups and backups of a stopped guest are always full copies, and
+    the chain goes on from the last live backup.
+  * Checkpoints and internal snapshots can coexist, but QEMU cannot revert a snapshot while
+    the disk has bitmaps. Nexus Forge therefore deletes the guest's checkpoints before a
+    revert. libvirt 10 can delete checkpoints of a shut-off guest only as metadata, so the
+    bitmaps are then removed with `qemu-img bitmap --remove`. Deleting a guest also removes
+    its checkpoint metadata.
 * **Restore over this guest.** For owners and admins. The guest must be stopped. The backup's
   disks are copied into new volumes, the guest is switched to them, and the old disks and
   all of the guest's snapshots are deleted.
@@ -133,10 +151,9 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
 ## Roadmap
 
 ### Phase 2: data protection
-Done: full KVM backups (live, suspend or stop), schedules, keep-last retention, and restore over
-the guest or as a new guest (see "Backups and restore" above). Still to do:
-* Incremental backups with libvirt checkpoints (`backup-begin` with `<incremental>`), plus
-  periodic full backups to keep chains short.
+Done: full and incremental KVM backups (live, suspend or stop), schedules, chain-aware keep-last
+retention, and restore over the guest or as a new guest (see "Backups and restore" above).
+Still to do:
 * Backup targets beyond a host directory: S3-compatible object storage, or a second host over SSH.
   Retention by age (keep-daily/weekly/monthly) as well as keep-last.
 * File-level restore: mount a backup read-only with `qemu-nbd` or `guestmount` and browse it.

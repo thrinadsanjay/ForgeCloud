@@ -1,5 +1,5 @@
 import { prisma, fireAndForget } from "../db/client.js";
-import { runBackup, activity, BACKUP_MODES } from "../providers/kvm/kvmBackup.js";
+import { runBackup, activity, BACKUP_MODES, DEFAULT_FULL_EVERY } from "../providers/kvm/kvmBackup.js";
 import { parseKvmRef, resourceLabel } from "../providers/refs.js";
 import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
 import { nextRun, parseSchedule } from "./backupSchedule.js";
@@ -23,6 +23,8 @@ function rowToJob(row) {
     schedule: row.schedule,
     mode: row.mode || "snapshot",
     keepLast: row.keepLast || 3,
+    incremental: !!row.incremental,
+    fullEvery: row.fullEvery || DEFAULT_FULL_EVERY,
     nextRunAt: row.nextRunAt ? new Date(row.nextRunAt).toISOString() : null,
     lastRunAt: row.lastRunAt ? new Date(row.lastRunAt).toISOString() : null,
     lastStatus: row.lastStatus || "",
@@ -37,6 +39,8 @@ function persist(job) {
     schedule: job.schedule,
     mode: job.mode,
     keepLast: job.keepLast,
+    incremental: !!job.incremental,
+    fullEvery: job.fullEvery || DEFAULT_FULL_EVERY,
     nextRunAt: job.nextRunAt ? new Date(job.nextRunAt) : null,
     lastRunAt: job.lastRunAt ? new Date(job.lastRunAt) : null,
     lastStatus: job.lastStatus || "",
@@ -65,11 +69,20 @@ function badRequest(message) {
 }
 
 /** Create or update a guest's schedule. */
-export function saveKvmBackupJob(vmid, { enabled = true, schedule, mode = "snapshot", keepLast = 3, actor = "" }) {
+export function checkFullEvery(fullEvery) {
+  const n = Number(fullEvery ?? DEFAULT_FULL_EVERY);
+  if (!Number.isInteger(n) || n < 1 || n > 60) throw badRequest("fullEvery must be between 1 and 60");
+  return n;
+}
+
+export function saveKvmBackupJob(vmid, {
+  enabled = true, schedule, mode = "snapshot", keepLast = 3, incremental = false, fullEvery = DEFAULT_FULL_EVERY, actor = "",
+}) {
   if (!parseSchedule(schedule)) throw badRequest('schedule must be "HH:MM" (daily) or "mon HH:MM" (weekly)');
   if (!BACKUP_MODES.includes(mode)) throw badRequest("mode must be snapshot, suspend or stop");
   const keep = Number(keepLast);
   if (!Number.isInteger(keep) || keep < 1 || keep > 365) throw badRequest("keepLast must be between 1 and 365");
+  const full = checkFullEvery(fullEvery);
   const key = String(vmid);
   const prev = jobs.get(key);
   const job = {
@@ -79,6 +92,8 @@ export function saveKvmBackupJob(vmid, { enabled = true, schedule, mode = "snaps
     schedule: String(schedule).trim().toLowerCase(),
     mode,
     keepLast: keep,
+    incremental: !!incremental,
+    fullEvery: full,
   };
   job.nextRunAt = job.enabled ? nextRun(job.schedule)?.toISOString() || null : null;
   jobs.set(key, job);
@@ -119,7 +134,9 @@ function notifyFailure(vmid, error, trigger) {
  * settles when the backup is done. Results land in kvmBackupStatus() and
  * the job row, and failures notify the owner and the admins.
  */
-export function startKvmBackup(vmid, { mode, keepLast = null, trigger = "manual", actor = null }) {
+export function startKvmBackup(vmid, {
+  mode, keepLast = null, incremental = false, fullEvery = DEFAULT_FULL_EVERY, trigger = "manual", actor = null,
+}) {
   const key = String(vmid);
   const cur = activity(key);
   if (cur) throw Object.assign(new Error(`A ${cur.kind} of this guest is already ${cur.state || "running"}`), { status: 409 });
@@ -135,10 +152,10 @@ export function startKvmBackup(vmid, { mode, keepLast = null, trigger = "manual"
       persist(job);
     }
   };
-  return runBackup({ vmid: key, mode, keepLast }).then(
+  return runBackup({ vmid: key, mode, keepLast, incremental, fullEvery }).then(
     (manifest) => {
-      record({ at: new Date().toISOString(), status: "ok", error: "", id: manifest.id, trigger });
-      logAudit({ actor: who, action: "vm.backup.done", target: resourceLabel(key), status: "success", detail: { id: manifest.id, mode, trigger, sizeBytes: manifest.sizeBytes } });
+      record({ at: new Date().toISOString(), status: "ok", error: "", id: manifest.id, kind: manifest.kind, trigger });
+      logAudit({ actor: who, action: "vm.backup.done", target: resourceLabel(key), status: "success", detail: { id: manifest.id, mode, kind: manifest.kind, parent: manifest.parent, trigger, sizeBytes: manifest.sizeBytes } });
       return manifest;
     },
     (err) => {
@@ -169,7 +186,7 @@ async function tick(now = new Date()) {
     }
     let done;
     try {
-      done = startKvmBackup(job.vmid, { mode: job.mode, keepLast: job.keepLast, trigger: "scheduled" });
+      done = startKvmBackup(job.vmid, { mode: job.mode, keepLast: job.keepLast, incremental: job.incremental, fullEvery: job.fullEvery, trigger: "scheduled" });
     } catch (err) {
       if (err.status !== 409 || !/backup directory/.test(err.message)) continue; // busy: skip this slot
       Object.assign(job, { lastRunAt: now.toISOString(), lastStatus: "failed", lastError: err.message });

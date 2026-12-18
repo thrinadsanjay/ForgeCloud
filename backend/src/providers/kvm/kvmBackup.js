@@ -4,7 +4,7 @@ import { exec, writeFile } from "./sshExec.js";
 import { buildDomainXml, buildVolumeXml, xmlEscape } from "./domainXml.js";
 import {
   virsh, kvmContext, readMeta, domState, domStats, sanitizeDomName, waitForState,
-  ignoreError, startVm, SEED_TARGETS,
+  ignoreError, startVm, SEED_TARGETS, parseBlockList, parseNameList, dropCheckpoints, deleteCheckpoint,
 } from "./kvmDriver.js";
 import { kvmRef } from "../refs.js";
 
@@ -18,9 +18,20 @@ import { kvmRef } from "../refs.js";
 // Running guests are copied live with `virsh backup-begin` (push mode, crash-
 // consistent, no downtime); stopped guests, and the suspend/stop modes, use
 // `qemu-img convert`. Restores copy the disks back into the storage pool.
+//
+// Incremental backups (opt-in per schedule) use libvirt checkpoints: every live
+// backup also creates checkpoint "nf-<set id>", a dirty bitmap in each disk.
+// The next live backup copies only the clusters written since then. Its disk
+// files are qcow2 overlays whose backing file is the parent set's file
+// (../<parent id>/vda.qcow2), so `qemu-img convert` of the newest file reads the
+// whole chain. A chain is at most `fullEvery` sets long, then a full set starts
+// a new one. Retention never deletes a set that a kept set builds on.
 
+export { parseBlockList };
 export const BACKUP_MODES = ["snapshot", "suspend", "stop"];
-export const MANIFEST_FORMAT = 1;
+export const MANIFEST_FORMAT = 1; // later fields (kind, parent, checkpoint, depth) are optional
+export const DEFAULT_FULL_EVERY = 7;
+const CHECKPOINT_PREFIX = "nf-";
 const STAMP_RE = /^\d{8}T\d{6}Z$/;
 const TARGET_RE = /^[a-z]{2,3}[a-z]$/;
 const LONG = 6 * 60 * 60 * 1000; // copying a large disk can take hours
@@ -54,16 +65,8 @@ function setDir(host, uuid, id) {
 
 // --- pure helpers (unit-tested) ---------------------------------------------------------
 
-/** Rows of `virsh domblklist --details`: [{ type, device, target, source }]. */
-export function parseBlockList(text) {
-  const out = [];
-  for (const line of String(text || "").split("\n")) {
-    const cols = line.trim().split(/\s+/);
-    if (cols.length < 4 || cols[0] === "Type" || /^-+$/.test(cols[0])) continue;
-    const [type, device, target, ...rest] = cols;
-    out.push({ type, device, target, source: rest.join(" ") });
-  }
-  return out;
+export function checkpointName(id) {
+  return `${CHECKPOINT_PREFIX}${id}`;
 }
 
 /** The disks a backup copies: file-backed disks, not the cloud-init seed or CD-ROMs. */
@@ -72,11 +75,16 @@ export function backupDisks(blocks) {
     && !SEED_TARGETS.has(b.target) && TARGET_RE.test(b.target));
 }
 
-/** <domainbackup> for `virsh backup-begin`: listed disks go to dir, all others are skipped. */
-export function buildBackupXml(dir, disks, allTargets = []) {
+/**
+ * <domainbackup> for `virsh backup-begin`: listed disks go to dir, all others are
+ * skipped. With `incremental` (a checkpoint name) only clusters written since
+ * that checkpoint are copied.
+ */
+export function buildBackupXml(dir, disks, allTargets = [], { incremental = null } = {}) {
   const wanted = new Set(disks.map((d) => d.target));
   return [
     "<domainbackup mode='push'>",
+    ...(incremental ? [`  <incremental>${xmlEscape(incremental)}</incremental>`] : []),
     "  <disks>",
     ...disks.map((d) => `    <disk name='${xmlEscape(d.target)}' backup='yes' type='file'><target file='${xmlEscape(`${dir}/${d.target}.qcow2`)}'/><driver type='qcow2'/></disk>`),
     ...allTargets.filter((t) => !wanted.has(t)).map((t) => `    <disk name='${xmlEscape(t)}' backup='no'/>`),
@@ -84,6 +92,63 @@ export function buildBackupXml(dir, disks, allTargets = []) {
     "</domainbackup>",
     "",
   ].join("\n");
+}
+
+/** <domaincheckpoint> created together with a backup: a bitmap on each backed-up disk. */
+export function buildCheckpointXml(name, disks, allTargets = []) {
+  const wanted = new Set(disks.map((d) => d.target));
+  return [
+    "<domaincheckpoint>",
+    `  <name>${xmlEscape(name)}</name>`,
+    "  <disks>",
+    ...disks.map((d) => `    <disk name='${xmlEscape(d.target)}' checkpoint='bitmap'/>`),
+    ...allTargets.filter((t) => !wanted.has(t)).map((t) => `    <disk name='${xmlEscape(t)}' checkpoint='no'/>`),
+    "  </disks>",
+    "</domaincheckpoint>",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Decide between a full and an incremental backup.
+ *   sets:        parsed backup sets of the guest
+ *   checkpoints: the guest's checkpoint names, parents first
+ *   targets:     the disks to back up now
+ * Returns { kind: "full" } or { kind: "incremental", parent, checkpoint, depth }.
+ */
+export function planBackup({ sets, checkpoints, targets, fullEvery = DEFAULT_FULL_EVERY }) {
+  const full = (reason) => ({ kind: "full", reason });
+  // By name, not topology: names carry the UTC stamp, while libvirt's
+  // topological order says nothing about unrelated checkpoints (one left
+  // behind by a crash, for example).
+  const ours = checkpoints.filter((c) => c.startsWith(CHECKPOINT_PREFIX)).sort();
+  const latest = ours[ours.length - 1];
+  if (!latest) return full("no checkpoint yet");
+  const parent = sets.find((x) => x.complete && x.checkpoint === latest);
+  if (!parent) return full("the backup of the last checkpoint is gone");
+  const depth = (parent.depth || 0) + 1;
+  if (depth >= Math.max(1, Number(fullEvery) || DEFAULT_FULL_EVERY)) return full("chain is at its full-backup interval");
+  const had = new Set((parent.disks || []).map((d) => d.target));
+  if (targets.length !== had.size || targets.some((t) => !had.has(t))) return full("the guest's disks changed");
+  return { kind: "incremental", parent: parent.id, checkpoint: latest, depth };
+}
+
+/** Ids of the sets the given set needs, nearest first (empty for a full set). */
+export function ancestors(sets, id) {
+  const byId = new Map(sets.map((x) => [x.id, x]));
+  const out = [];
+  let cur = byId.get(id);
+  while (cur?.parent) {
+    if (out.includes(cur.parent)) break; // defensive: no cycles
+    out.push(cur.parent);
+    cur = byId.get(cur.parent);
+  }
+  return out;
+}
+
+/** Ids of complete sets that build on the given set, directly or not. */
+export function dependents(sets, id) {
+  return sets.filter((x) => x.complete && x.id !== id && ancestors(sets, x.id).includes(id)).map((x) => x.id);
 }
 
 /** `virsh domjobinfo` output: { type, operation, error }. */
@@ -117,6 +182,10 @@ export function parseBackupList(text) {
           wasRunning: !!m.wasRunning,
           hostname: m.hostname || null,
           disks: Array.isArray(m.disks) ? m.disks : [],
+          kind: m.kind === "incremental" ? "incremental" : "full",
+          parent: m.kind === "incremental" && isBackupId(m.parent) ? m.parent : null,
+          checkpoint: m.checkpoint || null,
+          depth: Number(m.depth) || 0,
           manifest: m,
         });
       } catch {
@@ -127,10 +196,18 @@ export function parseBackupList(text) {
   return sets.sort((a, b) => (a.id < b.id ? 1 : -1));
 }
 
-/** Sets to delete for keep-last retention; incomplete sets older than `staleMs` go too. */
+/**
+ * Sets to delete for keep-last retention: the newest `keepLast` complete sets
+ * stay, with every set they build on. Incomplete sets older than `staleMs` go too.
+ */
 export function pickPrune(sets, keepLast, { now = Date.now(), staleMs = 6 * 3600 * 1000 } = {}) {
   const complete = sets.filter((s) => s.complete).sort((a, b) => (a.id < b.id ? 1 : -1));
-  const doomed = complete.slice(Math.max(1, Number(keepLast) || 1));
+  const keep = new Set();
+  for (const s of complete.slice(0, Math.max(1, Number(keepLast) || 1))) {
+    keep.add(s.id);
+    for (const a of ancestors(sets, s.id)) keep.add(a);
+  }
+  const doomed = complete.filter((s) => !keep.has(s.id));
   for (const s of sets) {
     if (s.complete) continue;
     const t = Date.parse(s.id.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, "$1-$2-$3T$4:$5:$6Z"));
@@ -214,7 +291,43 @@ async function copyDisks(host, disks, dir, { shared }) {
   }
 }
 
-async function doBackup(host, uuid, mode, entry) {
+async function listSets(host, uuid) {
+  const { stdout } = await exec(host, ["sh", "-c", LIST_SCRIPT, "sh", guestDir(host, uuid)], { timeoutMs: 60_000 });
+  return parseBackupList(stdout);
+}
+
+async function listCheckpoints(host, uuid) {
+  const { stdout, code } = await virsh(host, ["checkpoint-list", uuid, "--name", "--topological"], { check: false });
+  return code === 0 ? parseNameList(stdout) : [];
+}
+
+/**
+ * Live backup with backup-begin. With `checkpoint`, a checkpoint is created in
+ * the same step; with `plan.kind === "incremental"`, only changes since the
+ * parent's checkpoint are copied and each file is then pointed at the
+ * parent's file.
+ */
+async function liveBackup(host, uuid, dir, disks, targets, { plan, checkpoint }) {
+  const xml = buildBackupXml(dir, disks, targets, { incremental: plan.kind === "incremental" ? plan.checkpoint : null });
+  if (checkpoint) {
+    await writeFile(host, `${dir}/.checkpoint.xml`, buildCheckpointXml(checkpoint, disks, targets));
+    await virsh(host, ["backup-begin", uuid, "/dev/stdin", `${dir}/.checkpoint.xml`], { input: xml });
+  } else {
+    await virsh(host, ["backup-begin", uuid, "/dev/stdin"], { input: xml });
+  }
+  await waitForBackupJob(host, uuid, LONG);
+  await exec(host, ["rm", "-f", `${dir}/.checkpoint.xml`]);
+  for (const d of disks) {
+    // backup-begin records the live disk as the backing file: a full copy must
+    // have none, an incremental one must point at the parent set's copy.
+    const backing = plan.kind === "incremental" ? `../${plan.parent}/${d.target}.qcow2` : "";
+    const args = ["qemu-img", "rebase", "-u", "-b", backing];
+    if (backing) args.push("-F", "qcow2");
+    await exec(host, [...args, `${dir}/${d.target}.qcow2`]);
+  }
+}
+
+async function doBackup(host, uuid, mode, entry, { incremental = false, fullEvery = DEFAULT_FULL_EVERY } = {}) {
   entry.state = "running";
   const started = new Date();
   const id = backupStamp(started);
@@ -227,15 +340,43 @@ async function doBackup(host, uuid, mode, entry) {
   ]);
   const blocks = parseBlockList(blk);
   const disks = backupDisks(blocks);
+  const targets = blocks.map((b) => b.target);
   if (!disks.some((d) => d.target === "vda")) throw new Error("The guest has no vda disk to back up");
+
+  const live = state === "running" && mode === "snapshot";
+  const useCheckpoints = incremental && live;
+  // Without incremental backups, leftover checkpoints only cost write
+  // overhead and block snapshot reverts.
+  if (!incremental) await dropCheckpoints(host, uuid).catch((e) => console.warn(`[kvm-backup] dropping checkpoints: ${e.message}`));
+  let plan = { kind: "full" };
+  if (useCheckpoints) {
+    plan = planBackup({
+      sets: await listSets(host, uuid),
+      checkpoints: await listCheckpoints(host, uuid),
+      targets: disks.map((d) => d.target),
+      fullEvery,
+    });
+  }
+  const checkpoint = useCheckpoints ? checkpointName(id) : null;
 
   await exec(host, ["mkdir", "-p", dir]);
   let method = "qemu-img";
+  let fellBack = null;
   try {
-    if (state === "running" && mode === "snapshot") {
+    if (live) {
       method = "backup-begin";
-      await virsh(host, ["backup-begin", uuid, "/dev/stdin"], { input: buildBackupXml(dir, disks, blocks.map((b) => b.target)) });
-      await waitForBackupJob(host, uuid, LONG);
+      try {
+        await liveBackup(host, uuid, dir, disks, targets, { plan, checkpoint });
+      } catch (err) {
+        if (plan.kind !== "incremental") throw err;
+        // A bitmap can be unusable (for example after QEMU crashed): start over with a full set.
+        fellBack = err.message;
+        console.warn(`[kvm-backup] incremental backup of ${uuid} failed (${err.message}); taking a full backup`);
+        await exec(host, ["sh", "-c", 'rm -f -- "$1"/*.qcow2', "sh", dir]);
+        await dropCheckpoints(host, uuid);
+        plan = { kind: "full", reason: "incremental backup failed" };
+        await liveBackup(host, uuid, dir, disks, targets, { plan, checkpoint });
+      }
     } else if (state === "running" && mode === "suspend") {
       await virsh(host, ["suspend", uuid]);
       try {
@@ -255,6 +396,14 @@ async function doBackup(host, uuid, mode, entry) {
       }
     } else {
       await copyDisks(host, disks, dir, { shared: state !== "stopped" });
+    }
+
+    // Only the newest checkpoint is needed for the next incremental backup.
+    if (checkpoint) {
+      for (const c of (await listCheckpoints(host, uuid)).reverse()) {
+        if (c === checkpoint || !c.startsWith(CHECKPOINT_PREFIX)) continue;
+        await deleteCheckpoint(host, uuid, c).catch((e) => console.warn(`[kvm-backup] could not delete checkpoint ${c}: ${e.message}`));
+      }
     }
 
     const { stdout: xml } = await virsh(host, ["dumpxml", "--inactive", uuid]);
@@ -283,6 +432,11 @@ async function doBackup(host, uuid, mode, entry) {
       durationSec: Math.round((finished - started) / 1000),
       mode,
       method,
+      kind: plan.kind,
+      parent: plan.kind === "incremental" ? plan.parent : null,
+      depth: plan.kind === "incremental" ? plan.depth : 0,
+      checkpoint,
+      fullReason: plan.kind === "full" && useCheckpoints ? (fellBack ? `incremental failed: ${fellBack}` : plan.reason || null) : null,
       wasRunning: state === "running",
       vcpus: Number(s["vcpu.maximum"] || s["vcpu.current"] || 1),
       memoryMiB: Math.round(Number(s["balloon.maximum"] || 1048576) / 1024),
@@ -293,6 +447,8 @@ async function doBackup(host, uuid, mode, entry) {
     return manifest;
   } catch (err) {
     await exec(host, ["rm", "-rf", "--", dir], { check: false }).catch(() => {});
+    // The checkpoint may exist without its backup: drop it so the next run is not built on it.
+    if (checkpoint) await virsh(host, ["checkpoint-delete", uuid, checkpoint], { check: false }).catch(() => {});
     throw err;
   }
 }
@@ -301,14 +457,14 @@ async function doBackup(host, uuid, mode, entry) {
  * Back up a guest. Resolves when the backup is finished (or failed); the
  * work is queued behind other backups and restores on the same host.
  */
-export async function runBackup({ vmid, mode = "snapshot", keepLast = null }) {
+export async function runBackup({ vmid, mode = "snapshot", keepLast = null, incremental = false, fullEvery = DEFAULT_FULL_EVERY }) {
   if (!BACKUP_MODES.includes(mode)) throw badRequest("mode must be snapshot, suspend or stop");
   const { host, uuid } = kvmContext(vmid);
   requireBackupDir(host);
   const entry = claim(uuid, "backup");
   try {
     return await enqueue(host.id, async () => {
-      const manifest = await doBackup(host, uuid, mode, entry);
+      const manifest = await doBackup(host, uuid, mode, entry, { incremental, fullEvery });
       if (keepLast) await pruneBackups({ vmid, keepLast }).catch((e) => console.warn(`[kvm-backup] prune failed: ${e.message}`));
       return manifest;
     });
@@ -333,10 +489,11 @@ const LIST_SCRIPT = [
 export async function listBackups({ vmid }) {
   const { host, uuid } = kvmContext(vmid);
   if (!host.backupDir) return [];
-  const { stdout } = await exec(host, ["sh", "-c", LIST_SCRIPT, "sh", guestDir(host, uuid)], { timeoutMs: 60_000 });
+  const sets = await listSets(host, uuid);
   const running = busy.get(uuid);
-  return parseBackupList(stdout).map(({ manifest, ...s }) => ({
+  return sets.map(({ manifest, ...s }) => ({
     ...s,
+    dependents: s.complete ? dependents(sets, s.id).length : 0,
     state: s.complete ? "complete" : (running?.kind === "backup" ? "running" : "incomplete"),
   }));
 }
@@ -345,13 +502,17 @@ export async function deleteBackup({ vmid, id }) {
   const { host, uuid } = kvmContext(vmid);
   const dir = setDir(host, uuid, id);
   if (busy.get(uuid)) throw badRequest("Wait for the running backup or restore of this guest to finish", 409);
+  const deps = dependents(await listSets(host, uuid), id);
+  if (deps.length) {
+    throw badRequest(`${deps.length} newer incremental backup${deps.length > 1 ? "s build" : " builds"} on this one. Delete ${deps.length > 1 ? "them" : "it"} first.`, 409);
+  }
   await exec(host, ["rm", "-rf", "--", dir]);
 }
 
 export async function pruneBackups({ vmid, keepLast }) {
   const { host, uuid } = kvmContext(vmid);
-  const { stdout } = await exec(host, ["sh", "-c", LIST_SCRIPT, "sh", guestDir(host, uuid)], { timeoutMs: 60_000 });
-  const doomed = pickPrune(parseBackupList(stdout), keepLast);
+  // Newest first, so a set is never deleted before the sets that build on it.
+  const doomed = pickPrune(await listSets(host, uuid), keepLast).sort((a, b) => (a.id < b.id ? 1 : -1));
   for (const s of doomed) await exec(host, ["rm", "-rf", "--", setDir(host, uuid, s.id)]);
   return doomed.map((s) => s.id);
 }
@@ -364,7 +525,21 @@ async function readManifest(host, uuid, id) {
   for (const d of m.disks) {
     if (!TARGET_RE.test(d.target) || d.file !== `${d.target}.qcow2`) throw new Error("Backup manifest lists an invalid disk");
   }
+  if (m.kind === "incremental" && !isBackupId(m.parent)) throw new Error("Backup manifest has an invalid parent");
   return m;
+}
+
+/** Check that every set an incremental backup builds on is still there and complete. */
+async function checkChain(host, uuid, m) {
+  let cur = m;
+  for (let i = 0; cur.kind === "incremental"; i += 1) {
+    if (i > 365) throw new Error("Backup chain is too long");
+    try {
+      cur = await readManifest(host, uuid, cur.parent);
+    } catch {
+      throw badRequest(`Backup ${m.id} builds on ${cur.parent}, which is missing or incomplete`, 409);
+    }
+  }
 }
 
 // --- restore --------------------------------------------------------------------------------
@@ -386,6 +561,7 @@ async function virtualSizeOf(host, file) {
 
 async function restoreAsNew(host, uuid, id, { hostname, start }) {
   const m = await readManifest(host, uuid, id);
+  await checkChain(host, uuid, m);
   const dir = setDir(host, uuid, id);
   const newUuid = crypto.randomUUID();
   const wanted = String(hostname || `${m.hostname}-restore`).trim();
@@ -430,6 +606,7 @@ async function restoreAsNew(host, uuid, id, { hostname, start }) {
 
 async function restoreInPlace(host, uuid, id) {
   const m = await readManifest(host, uuid, id);
+  await checkChain(host, uuid, m);
   if ((await domState(host, uuid)) !== "stopped") throw badRequest("Stop the guest before restoring a backup over it", 409);
   const dir = setDir(host, uuid, id);
   const { stdout: blk } = await virsh(host, ["domblklist", uuid, "--details", "--inactive"]);
@@ -456,7 +633,9 @@ async function restoreInPlace(host, uuid, id) {
     for (const p of created) await virsh(host, ["vol-delete", p], { check: false }).catch(() => {});
     throw err;
   }
-  // Internal snapshots live inside the disks being replaced: drop their metadata.
+  // Checkpoint bitmaps and internal snapshots live inside the disks being
+  // replaced: drop them. The next backup is a full one.
+  await dropCheckpoints(host, uuid);
   const { stdout: snaps } = await virsh(host, ["snapshot-list", uuid, "--name"], { check: false });
   for (const s of snaps.split("\n").map((x) => x.trim()).filter(Boolean)) {
     await virsh(host, ["snapshot-delete", uuid, s, "--metadata"], { check: false });

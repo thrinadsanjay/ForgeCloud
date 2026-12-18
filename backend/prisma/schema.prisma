@@ -361,6 +361,9 @@ model KvmBackupJob {
   /// snapshot (live, no downtime) | suspend | stop
   mode       String    @default("snapshot")
   keepLast   Int       @default(3)
+  incremental Boolean  @default(false)
+  /// a full backup after this many backups in a chain (incremental only)
+  fullEvery  Int       @default(7)
   nextRunAt  DateTime?
   lastRunAt  DateTime?
   /// ok | failed | "" (never ran)

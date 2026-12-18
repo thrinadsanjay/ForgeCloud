@@ -58,6 +58,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
   const [storages, setStorages] = useState([]);
   const [form, setForm] = useState({
     enabled: true, storage: "", frequency: "daily", day: "mon", time: "02:00", keepLast: 3, mode: "snapshot",
+    incremental: true, fullEvery: 7,
   });
   const [rawSchedule, setRawSchedule] = useState(""); // shown when we can't parse it
   const [loading, setLoading] = useState(true);
@@ -97,6 +98,8 @@ export default function BackupModal({ resource, onClose, onChanged }) {
             storage: config.storage || firstStorage,
             mode: config.mode || "snapshot",
             keepLast: config.keepLast || 3,
+            incremental: config.incremental ?? f.incremental,
+            fullEvery: config.fullEvery || f.fullEvery,
             ...(parsed || {}),
           }));
         } else {
@@ -131,6 +134,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
         schedule: buildSchedule(form),
         mode: form.mode,
         keepLast: Number(form.keepLast),
+        ...(isKvm ? { incremental: form.incremental, fullEvery: Number(form.fullEvery) } : {}),
       });
       if (isKvm) setKvm((k) => ({ ...k, nextRunAt: r.config?.nextRunAt || null, config: r.config }));
       setNotice("Backup schedule saved.");
@@ -159,7 +163,11 @@ export default function BackupModal({ resource, onClose, onChanged }) {
     if (!form.storage) { setError("Pick a storage first."); return; }
     setBusy("run"); setError(""); setNotice("");
     try {
-      await runBackupNow(type, vmid, { storage: form.storage, mode: form.mode, keepLast: Number(form.keepLast) });
+      await runBackupNow(type, vmid, {
+        storage: form.storage,
+        mode: form.mode,
+        ...(isKvm ? { incremental: form.incremental, fullEvery: Number(form.fullEvery) } : {}),
+      });
       if (isKvm) {
         setNotice("Backup started. It runs in the background; the list below updates when it's done.");
         setKvm((k) => ({ ...k, running: { kind: "backup", state: "queued" } }));
@@ -302,6 +310,28 @@ export default function BackupModal({ resource, onClose, onChanged }) {
               </div>
 
               {isKvm && (
+                <div className="set-row set-row-toggle" style={{ margin: "0 0 10px" }}>
+                  <div className="set-row-label">
+                    <label>Incremental backups</label>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      Copy only what changed since the last backup. Applies to live (snapshot-mode) backups of a running guest.
+                      Reverting a snapshot or restoring over the guest makes the next backup a full one.
+                    </div>
+                  </div>
+                  <Toggle variant="ok" checked={form.incremental} onChange={(v) => setForm((f) => ({ ...f, incremental: v }))} />
+                </div>
+              )}
+              {isKvm && form.incremental && (
+                <div className="field">
+                  <label>Full backup every</label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <input className="ch-input" style={{ maxWidth: 90 }} type="number" min="1" max="60" value={form.fullEvery} onChange={upd("fullEvery")} />
+                    <span className="muted" style={{ fontSize: 12 }}>backups (shorter chains restore faster; retention keeps whole chains)</span>
+                  </div>
+                </div>
+              )}
+
+              {isKvm && (
                 <div className="muted" style={{ fontSize: 12, margin: "0 0 12px", lineHeight: 1.6 }} data-testid="backup-status">
                   {kvm.running
                     ? <div><span className="badge badge-warn">{kvm.running.kind === "restore" ? "Restoring" : "Backing up"}</span> {kvm.running.state || "running"}…</div>
@@ -358,13 +388,16 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                 <div style={{ overflowX: "auto" }}>
                 <table className="table table-dense backup-sets-table">
                   <thead>
-                    <tr><th>Taken</th><th>Mode</th><th>Size</th><th>State</th><th /></tr>
+                    <tr><th>Taken</th><th>Type</th><th>Size</th><th>State</th><th /></tr>
                   </thead>
                   <tbody>
                     {sets.map((b) => (
                       <tr key={b.id} data-testid={`backup-${b.id}`}>
                         <td title={b.id} style={{ whiteSpace: "nowrap" }}>{fmtStamp(b.id)}</td>
-                        <td>{b.mode || "—"}</td>
+                        <td title={b.parent ? `Builds on the backup of ${fmtStamp(b.parent)}` : (b.mode ? `${b.mode} mode` : "")}>
+                          {b.kind === "incremental" ? "Incremental" : (b.complete ? "Full" : "—")}
+                          {b.mode && b.mode !== "snapshot" ? <span className="muted"> · {b.mode}</span> : null}
+                        </td>
                         <td style={{ whiteSpace: "nowrap" }}>{fmtSize(b.sizeBytes)}</td>
                         <td><span className={`badge ${STATE_BADGE[b.state] || "badge-neutral"}`}>{b.state}</span></td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap", paddingLeft: 0 }}>
@@ -379,7 +412,13 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                             </button>
                           )}
                           {b.state !== "running" && (
-                            <button type="button" className="btn btn-ghost btn-sm" disabled={working || !!kvm.running} onClick={() => removeSet(b.id)}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={working || !!kvm.running || b.dependents > 0}
+                              title={b.dependents > 0 ? `${b.dependents} newer incremental backup(s) build on this one` : undefined}
+                              onClick={() => removeSet(b.id)}
+                            >
                               {busy === `del:${b.id}` ? "Deleting…" : "Delete"}
                             </button>
                           )}
