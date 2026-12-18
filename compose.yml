@@ -23,7 +23,7 @@ services:
       start_period: 10s
 
   nexus-forge:
-    image: ghcr.io/thrinadsanjay/nexus-forge:sha-7c3f904@sha256:80cf15c224ac23897d563368cb1df2d8bba59f4b5b5e0ec5ceda36b39b30645c
+    image: ghcr.io/thrinadsanjay/nexus-forge:sha-e13374a@sha256:28516ed5a93cbd7cc45e9f1322e163f19a6a0b21ffb9064b0242426f0b538f24
     container_name: nexus-forge
     restart: unless-stopped
     depends_on:
