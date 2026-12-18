@@ -9,6 +9,7 @@ import { listBackups as kvmListBackups, deleteBackup as kvmDeleteBackup, restore
 import { openBrowse, listBrowse, closeBrowse, browseSessions, createDownloadTicket } from "../providers/kvm/kvmFileRestore.js";
 import { getKvmBackupJob, saveKvmBackupJob, deleteKvmBackupJob, startKvmBackup, startOffsiteSync, kvmBackupStatus, checkFullEvery } from "../services/kvmBackupScheduler.js";
 import { serverTimeZone } from "../services/backupSchedule.js";
+import { backupComment, normalizeBackupJob } from "../services/pveBackupJobs.js";
 import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
 import { parseKvmRef } from "../providers/refs.js";
 import { canSeeTags } from "../services/visibility.js";
@@ -430,19 +431,6 @@ async function assertCanManage(req, res, type, numericVmid) {
 
 // Proxmox snapshot names: start with a letter, then letters/digits/_/-.
 const SNAP_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
-// Our marker so we can find (and only touch) the backup job we manage per guest.
-const backupComment = (vmid) => `nexus-forge-backup-vmid-${vmid}`;
-
-function parseKeepLast(job) {
-  const prune = job?.["prune-backups"];
-  if (prune) {
-    const m = /keep-last=(\d+)/.exec(prune);
-    if (m) return Number(m[1]);
-  }
-  if (job?.maxfiles != null) return Number(job.maxfiles);
-  return null;
-}
-
 // KVM guests: Nexus Forge keeps the schedule and runs the backups itself
 // (services/kvmBackupScheduler.js); the backup "storage" is the host's backup directory.
 function kvmBackupTarget(id) {
@@ -467,18 +455,6 @@ function kvmBackupConfig(id) {
       lastError: job.lastError,
     }
     : null;
-}
-
-function normalizeBackupJob(job) {
-  if (!job) return null;
-  return {
-    id: job.id,
-    enabled: job.enabled === 1 || job.enabled === "1" || job.enabled === true,
-    storage: job.storage || "",
-    schedule: job.schedule || "",
-    mode: job.mode || "snapshot",
-    keepLast: parseKeepLast(job),
-  };
 }
 
 // GET snapshots for a guest.
