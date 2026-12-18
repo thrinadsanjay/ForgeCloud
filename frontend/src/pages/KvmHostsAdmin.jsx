@@ -10,7 +10,9 @@ import {
   getKvmHostOverviewAdmin,
   listKvmTemplatesAdmin,
   setKvmTemplateAdmin,
+  listBackupTargetsAdmin,
 } from "../api/client.js";
+import BackupTargetsSection from "./BackupTargetsSection.jsx";
 import { useDialog } from "../components/DialogProvider.jsx";
 import { useToast } from "../components/ToastProvider.jsx";
 import EmptyState from "../components/EmptyState.jsx";
@@ -32,6 +34,7 @@ const emptyForm = () => ({
   templatePool: "default",
   network: "default",
   backupDir: "",
+  offsiteTargetId: "",
   enabled: true,
 });
 
@@ -151,9 +154,13 @@ export default function KvmHostsAdmin({ embedded = false }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({}); // id -> { checking, ok, detail, checks, overview }
   const [templatesFor, setTemplatesFor] = useState(null);
+  const [targets, setTargets] = useState([]);
+
+  const loadTargets = () => listBackupTargetsAdmin().then(setTargets).catch(() => setTargets([]));
 
   const load = async () => {
     setLoading(true);
+    loadTargets();
     try {
       setHosts(await listKvmHostsAdmin());
       setError("");
@@ -181,6 +188,7 @@ export default function KvmHostsAdmin({ embedded = false }) {
       templatePool: h.templatePool || "default",
       network: h.network || "default",
       backupDir: h.backupDir || "",
+      offsiteTargetId: h.offsiteTargetId || "",
       enabled: h.enabled !== false,
     });
     setEditing(h);
@@ -319,6 +327,9 @@ export default function KvmHostsAdmin({ embedded = false }) {
                       {h.storagePool} · {h.network}
                       {h.templatePool !== h.storagePool && <div className="muted">templates: {h.templatePool}</div>}
                       <div className="muted">backups: {h.backupDir || "off"}</div>
+                      {h.backupDir && h.offsiteTargetId && (
+                        <div className="muted">off-site: {targets.find((t) => t.id === h.offsiteTargetId)?.name || "?"}</div>
+                      )}
                     </td>
                     <td>
                       {h.hostKeySha256
@@ -362,6 +373,8 @@ export default function KvmHostsAdmin({ embedded = false }) {
           </table>
         </div>
       )}
+
+      {!loading && <BackupTargetsSection targets={targets} onChanged={load} />}
 
       {templatesFor && <TemplatesPanel host={templatesFor} onClose={() => { setTemplatesFor(null); load(); }} />}
 
@@ -430,6 +443,20 @@ export default function KvmHostsAdmin({ embedded = false }) {
                 <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                   Absolute path on the host where full guest backups are written. Keep it under /var/lib/libvirt so
                   AppArmor/SELinux let QEMU write there, or label it for libvirt. Leave empty to turn backups off.
+                </div>
+              </div>
+              <div className="field">
+                <label>Off-site copies to</label>
+                <select className="control-select" value={form.offsiteTargetId} onChange={upd("offsiteTargetId")} disabled={!form.backupDir.trim()}>
+                  <option value="">None (keep backups on this host only)</option>
+                  {targets.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name} · {t.bucket}{t.enabled ? "" : " (disabled)"}</option>
+                  ))}
+                </select>
+                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  {targets.length
+                    ? "Each new backup is also copied to this bucket, so you can restore after losing the host."
+                    : "Add an off-site target below to copy backups to an S3-compatible bucket."}
                 </div>
               </div>
               <Toggle variant="ok" checked={form.enabled} onChange={(v) => setForm((f) => ({ ...f, enabled: v }))} label="Enabled" description="Disabled hosts and their templates are hidden from users." />

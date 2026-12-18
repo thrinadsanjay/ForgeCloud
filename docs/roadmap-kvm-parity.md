@@ -40,6 +40,9 @@ Any Linux machine with KVM and libvirt works: Debian/Ubuntu, RHEL/Rocky/Alma, Fe
 apt install qemu-system-x86 qemu-utils libvirt-daemon-system cloud-image-utils
 # RHEL family
 dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libvirtd
+# qemu-nbd (for offline migration) comes with qemu-utils / qemu-img
+# Optional, for file-level restore from backups
+apt install libguestfs-tools      # or: dnf install guestfs-tools
 ```
 
 1. **Pools.** Nexus Forge needs a storage pool for guest disks (`default` is fine) and a pool
@@ -96,7 +99,7 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   attached as a read-only virtio disk: the slim kernels in some minimal cloud images have no
   SATA driver.
 
-## Backups and restore (Phase 2, first part)
+## Backups and restore (Phase 2)
 
 * **Where.** One directory per backup under `<backupDir>/<guest uuid>/<UTC stamp>/`. It holds
   one flattened qcow2 per disk (`vda.qcow2`, `vdb.qcow2`, …), the domain XML, and `backup.json`,
@@ -113,6 +116,24 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   restore at a time and the others wait their turn. A schedule is disabled when its guest or
   host is deleted. Failures notify the admins and the owner and are written to the audit log.
   **Back up now** starts one at once.
+* **Incremental backups** (a switch in the dialog, on by default for new schedules). Each live
+  backup also creates a libvirt checkpoint `nf-<backup id>`, a dirty bitmap in each disk. The
+  next live backup copies only the clusters written since then, often a few MiB instead of the
+  whole disk. Its files are qcow2 overlays whose backing file is the previous backup's file
+  (`../<parent id>/vda.qcow2`), so a backup set is restored by reading its whole chain. After
+  **Full backup every** N backups (7 by default) a new full backup starts a new chain.
+  * Retention keeps the newest N backups *and every backup they build on*, so with chains it can
+    keep more than N sets. A backup that newer ones build on cannot be deleted on its own.
+  * A full backup is taken instead when there is no usable checkpoint. That happens after a
+    snapshot revert, a restore over the guest, a change of disks, the end of a chain, or an
+    unusable bitmap (QEMU crashed); the backup list says why in its manifest (`fullReason`).
+    Suspend- and stop-mode backups and backups of a stopped guest are always full copies, and
+    the chain goes on from the last live backup.
+  * Checkpoints and internal snapshots can coexist, but QEMU cannot revert a snapshot while
+    the disk has bitmaps. Nexus Forge therefore deletes the guest's checkpoints before a
+    revert. libvirt 10 can delete checkpoints of a shut-off guest only as metadata, so the
+    bitmaps are then removed with `qemu-img bitmap --remove`. Deleting a guest also removes
+    its checkpoint metadata.
 * **Restore over this guest.** For owners and admins. The guest must be stopped. The backup's
   disks are copied into new volumes, the guest is switched to them, and the old disks and
   all of the guest's snapshots are deleted.
@@ -120,6 +141,111 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
   and quota flow. The copy gets a new UUID, MAC address, hostname and cloud-init instance-id.
   On first boot it also gets a fresh machine-id, so it gets its own DHCP lease. It keeps the
   source's owner and expiry policy.
+* **Off-site copies.** Under **Admin → KVM hosts → Off-site backup targets**, add an
+  S3-compatible bucket (AWS S3, MinIO, Ceph RGW, Backblaze B2, Wasabi…) and pick it as a host's
+  **Off-site copies to**. **Test** checks that the bucket is reachable and writable.
+  * After each backup, Nexus Forge uploads every complete set that the bucket lacks, oldest
+    first, so a parent always lands before the incremental sets that build on it. Objects are
+    keyed `<prefix>/kvm/<guest uuid>/<backup id>/<file>`. `backup.json` goes last and marks a
+    complete copy, as on the host. Incremental files keep their relative backing paths, so a
+    downloaded chain works as is.
+  * Data streams host → Nexus Forge → bucket over the existing SSH connection. The KVM hosts
+    need no S3 tools, and the bucket keys never leave Nexus Forge.
+  * The bucket has its own keep-last (14 by default), separate from the host's, so it can keep a
+    longer history. It is chain-aware in the same way.
+  * The backup list shows where each set is (**Host**, **Off-site**). A restore of a set that is
+    only off-site, or whose chain is partly off-site, downloads the missing sets to the host
+    first. This also works after the host's backup directory was lost. Deleting a set deletes
+    both copies.
+  * A failed upload doesn't fail the backup. The dialog shows the last off-site copy and its
+    error, and admins and the owner are notified. **Copy off-site now** uploads whatever is
+    missing, for example right after a target was assigned.
+  * Give the key only list, get, put and delete on that bucket. Turn on bucket versioning or
+    object lock if the copies must survive a compromised Nexus Forge server.
+* **File-level restore.** **Files…** on a backup opens a read-only file browser. Folders can be
+  browsed and filtered, files downloaded, and folders downloaded as `.tar.gz`. A set that is only
+  off-site is downloaded to the host first.
+  * How it works: libguestfs (`guestfish`) starts a small helper VM on the KVM host that opens
+    the backup's disks read-only, incremental chains included. The guest OS is mounted with its
+    own fstab layout; other filesystems (data disks, LVM volumes, btrfs subvolumes) appear as
+    extra volumes. The tree is exposed on the host through FUSE under
+    `/run/nexus-forge/browse/` and read with ordinary tools over SSH. Nothing from the guest
+    runs on the host.
+  * Guest data is untrusted. Every path is resolved on the host and must stay inside the
+    backup, so a guest symlink such as `/etc/x -> /etc/shadow` can never reach the host's files.
+    Links to absolute paths are followed inside the backup instead.
+  * Downloads use one-time links that are valid for a minute, so big files stream straight to
+    the browser. Opening a backup and each download are written to the audit log.
+  * Each open backup holds a helper VM (about 0.75 GiB of RAM). At most two are open per host,
+    and each closes when the window closes, after 15 minutes without use, or before its backup
+    is deleted or pruned.
+  * Needs `libguestfs-tools` (Debian/Ubuntu) or `guestfs-tools` (RHEL/Fedora), FUSE, and a
+    readable kernel in `/boot` for the helper VM. **Check host** reports this. Opening takes a few
+    seconds with KVM, and up to a minute on hosts without hardware virtualization.
+* **The Backups page** (top menu) shows backups across Proxmox and KVM in one place.
+  * Every guest the user can see is listed with its schedule, its last run, how many backups it
+    has, their size, and its off-site copies. Filters pick out guests without a schedule and those
+    whose last backup failed. **Manage…** opens the guest's backup dialog. For Proxmox guests
+    that dialog now also lists the guest's vzdump archives on the node's backup storages, with
+    **Restore as new…** (admins: the archive is restored under the next free VMID and the
+    guest is untouched) and **Delete**. Restoring over the guest stays in the Proxmox UI.
+  * Admins also see **Backups of deleted guests**: KVM backup sets whose guest no longer
+    exists on any host, per host and per off-site bucket, and Proxmox archives whose VMID is
+    gone. Each can be restored as a new guest or deleted.
+  * Restoring a KVM orphan is the disaster-recovery path. Pick a backup, a target host and a
+    name. Sets that aren't on the target host yet, the whole incremental chain included, are
+    copied there first, from another host over SSH or from the bucket. So a guest whose host
+    has died can be brought back on another host straight from the off-site copy.
+  * A host that doesn't answer could make its guests' backups look orphaned. When that
+    happens, the page marks every orphan as uncertain and says which source failed.
+  * The page refreshes its view every 15 seconds at most; **Refresh** asks every host and
+    bucket again.
+
+## Moving guests between KVM hosts (Phase 3)
+
+Admins use **Migrate to another host** in a KVM guest's row menu. The dialog checks the move
+first and lists what stands in the way: snapshots, UEFI, a CD-ROM with media, a name or file that
+already exists on the target, or too little free space in the target pool. It also names what
+will change.
+
+* **Live** (running guests, no downtime). The source host's libvirt migrates the guest
+  peer-to-peer and copies its disks while it runs (`virsh migrate --live --p2p
+  --copy-storage-all`).
+  * The hosts never get SSH keys or other credentials for each other. Nexus Forge already has
+    an SSH connection to each, so it forwards a private unix socket on the source host to the
+    target's libvirt socket, and libvirt's control connection goes through that tunnel.
+  * Memory and disk data go straight from QEMU to QEMU. **The source host must reach the target's
+    address on TCP 49152-49215** (libvirt's migration ports); open them between your KVM hosts.
+  * Busy guests are throttled until the copy converges (`--auto-converge`). A migration that
+    moves no data for 5 minutes is aborted, and the guest keeps running on the source.
+* **Offline** (stopped guests, or running guests that are shut down, moved and started again).
+  * Each disk is copied with `qemu-img convert` into a `qemu-nbd` export of a new volume on the
+    target, through the same kind of tunnel. So it also works when the hosts cannot reach each
+    other.
+  * Linked clones are flattened, so the target needs no copy of the template. Zero clusters are
+    not sent, and thin disks stay thin.
+* **What moves.** The guest keeps its UUID, name, MAC address, size and tags. Its disks and its
+  cloud-init seed are copied into the target's storage pool, and its NICs join the target's
+  network or bridge.
+  * Its id in Nexus Forge (`kvm:<host>:<uuid>`) changes, so ownership, expiry and the backup
+    schedule move to the new id.
+  * With **Move its backups too** (the default), the guest's backup sets, incremental chains
+    included, are copied to the target's backup directory and removed from the source.
+  * The old disks on the source are deleted once the guest runs on the target.
+* **What doesn't move.**
+  * Snapshots: delete them first. libvirt cannot move internal snapshots.
+  * Incremental-backup bitmaps: the next backup is a full one.
+  * Off-site copies stay in the source host's target; new ones go to the target host's.
+* **Failures.** Until the guest runs on the target, a failure leaves it where it was and removes
+  what was created on the target. A guest that was shut down for an offline move is started
+  again. The owner and the admins are notified either way, and every migration is in the
+  audit log.
+* **Requirements.** Both hosts use a local libvirt URI (`qemu:///system` or `qemu:///session`) and
+  `qemu-nbd` (in `qemu-utils` / `qemu-img`). sshd must allow stream-local forwarding, which is on
+  by default (`AllowStreamLocalForwarding`). As with offline backups, the SSH user must be able to
+  read and write the pool's disk files (root, or the owner of a session URI's files).
+* **Not yet.** Shared storage (migrating without copying the disks), UEFI guests, and moving
+  between providers.
 
 ### Known limits of Phase 1
 
@@ -133,19 +259,23 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
 ## Roadmap
 
 ### Phase 2: data protection
-Done: full KVM backups (live, suspend or stop), schedules, keep-last retention, and restore over
-the guest or as a new guest (see "Backups and restore" above). Still to do:
-* Incremental backups with libvirt checkpoints (`backup-begin` with `<incremental>`), plus
-  periodic full backups to keep chains short.
-* Backup targets beyond a host directory: S3-compatible object storage, or a second host over SSH.
-  Retention by age (keep-daily/weekly/monthly) as well as keep-last.
-* File-level restore: mount a backup read-only with `qemu-nbd` or `guestmount` and browse it.
-* One backup page for both providers, with the Proxmox vzdump archives listed and restorable
-  from Nexus Forge too.
+Done: full and incremental KVM backups (live, suspend or stop), schedules, chain-aware keep-last
+retention, off-site copies to S3-compatible storage, file-level restore, restore over the guest
+or as a new guest, and one Backups page for Proxmox and KVM, with disaster-recovery restores of
+deleted guests onto any host (see "Backups and restore" above).
+Still to do:
+* Off-site copies to S3-compatible object storage are done (see above). Still open: a second
+  host over SSH as a target, and retention by age (keep-daily/weekly/monthly) as well as keep-last.
+* File-level restore is done (see above). Still open: putting files back into a running guest
+  directly (today they are downloaded).
+* Proxmox: restoring an archive over the existing guest, and the off-site copy of vzdump
+  archives (today that is Proxmox Backup Server's job).
 
 ### Phase 3: mobility
-* Live and offline migration between KVM hosts (`virsh migrate --live --persistent
-  --copy-storage-inc`, or shared storage).
+Done: live and offline migration between KVM hosts, with no credentials between the hosts (see
+"Moving guests between KVM hosts" above).
+Still to do:
+* Migration without copying disks for hosts on shared storage, and of UEFI guests.
 * Host maintenance mode that evacuates guests.
 * Placement: pick the host by free RAM/CPU, team tags and anti-affinity when the template image
   exists on several hosts (template replication between hosts).

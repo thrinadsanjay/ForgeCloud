@@ -595,6 +595,42 @@ export async function deleteBackupJob(id) {
   return pveRequest("delete", `/cluster/backup/${encodeURIComponent(id)}`);
 }
 
+// vzdump archives on a backup storage: [{ volid, vmid, ctime, size, subtype, notes, protected }].
+export async function listBackupArchives({ node = process.env.PROXMOX_NODE, storage, vmid = null }) {
+  const params = { content: "backup" };
+  if (vmid != null) params.vmid = vmid;
+  const list = await pveRequest("get", `/nodes/${node}/storage/${encodeURIComponent(storage)}/content`, null, params);
+  return (list || []).filter((c) => c.content === "backup" || /\/(vzdump|backup)/.test(String(c.volid || ""))).map((c) => ({
+    volid: c.volid,
+    storage,
+    vmid: c.vmid != null ? Number(c.vmid) : vmidFromArchive(c.volid),
+    ctime: c.ctime || null,
+    size: c.size ?? null,
+    format: c.format || null,
+    subtype: c.subtype || (/vzdump-lxc-/.test(c.volid) ? "lxc" : "qemu"),
+    notes: c.notes || "",
+    protected: !!c.protected,
+  }));
+}
+
+// vzdump-qemu-101-2026_12_18-03_00_02.vma.zst -> 101 (PBS volids carry vm/101/...).
+export function vmidFromArchive(volid) {
+  const m = /vzdump-(?:qemu|lxc)-(\d+)-/.exec(volid || "") || /(?:^|[:/])(?:vm|ct)\/(\d+)\//.exec(volid || "");
+  return m ? Number(m[1]) : null;
+}
+
+// Restore an archive as a NEW guest (never over an existing one): returns once the task is done.
+export async function restoreBackupArchive({ node = process.env.PROXMOX_NODE, volid, type = "qemu", vmid, storage = null }) {
+  const body = type === "lxc"
+    ? { vmid, ostemplate: volid, restore: 1, unique: 1, ...(storage ? { storage } : {}) }
+    : { vmid, archive: volid, unique: 1, ...(storage ? { storage } : {}) };
+  return pveMutate("post", `/nodes/${node}/${type === "lxc" ? "lxc" : "qemu"}`, body, { node, attempts: 1800, delayMs: 3000 });
+}
+
+export async function deleteBackupArchive({ node = process.env.PROXMOX_NODE, storage, volid }) {
+  return pveMutate("delete", `/nodes/${node}/storage/${encodeURIComponent(storage)}/content/${encodeURIComponent(volid)}`, null, { node, attempts: 300 });
+}
+
 // Kick off an immediate backup of a single guest. Long-running — returns the
 // task UPID without awaiting it.
 export async function runBackup({ node = process.env.PROXMOX_NODE, vmid, storage, mode = "snapshot" }) {

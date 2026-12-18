@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import crypto from "crypto";
 import { Client } from "ssh2";
 
@@ -138,15 +139,16 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
   const result = await new Promise((resolve, reject) => {
     conn.exec(command, (err, stream) => {
       if (err) return reject(err);
-      let stdout = "";
+      // Collect bytes and decode once: a chunk can end inside a multi-byte character.
+      const out = [];
+      const errOut = [];
       stream.on("error", reject);
-      let stderr = "";
       const timer = setTimeout(() => {
         try { stream.close(); } catch (_) { /* ignore */ }
         reject(new Error(`Command timed out on ${host.name}: ${argv[0]} ${argv[1] || ""}`));
       }, timeoutMs);
-      stream.on("data", (d) => { stdout += d.toString(); });
-      stream.stderr.on("data", (d) => { stderr += d.toString(); });
+      stream.on("data", (d) => out.push(Buffer.from(d)));
+      stream.stderr.on("data", (d) => errOut.push(Buffer.from(d)));
       let exit = null;
       stream.on("exit", (code, signal) => { exit = { code, signal }; });
       stream.on("close", () => {
@@ -155,7 +157,7 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
         // Never report that as success with whatever output arrived so far.
         if (!exit) reject(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
         else if (exit.code == null) reject(new Error(`${argv[0]} on ${host.name} was killed${exit.signal ? ` by ${exit.signal}` : ""}`));
-        else resolve({ code: exit.code, stdout, stderr });
+        else resolve({ code: exit.code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(errOut).toString("utf8") });
       });
       if (input != null) stream.end(input);
       else stream.end();
@@ -166,6 +168,41 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
     throw Object.assign(new Error(msg.replace(/^error:\s*/i, "")), { code: result.code, stderr: result.stderr });
   }
   return result;
+}
+
+/**
+ * Run argv on the host and return its stdout as a readable stream. The stream
+ * fails if the command exits non-zero (with the end of stderr as the message);
+ * destroying it closes the channel.
+ */
+export async function execStream(host, argv) {
+  const entry = await connect(host);
+  touch(host.id);
+  const release = hold(host.id, entry);
+  const command = argvToCommand(argv);
+  return new Promise((resolve, reject) => {
+    entry.conn.exec(command, (err, ch) => {
+      if (err) {
+        release();
+        return reject(err);
+      }
+      const out = new PassThrough();
+      let stderr = "";
+      let exit = null;
+      ch.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
+      ch.on("exit", (code, signal) => { exit = { code, signal }; });
+      ch.on("close", () => {
+        release();
+        if (exit?.code === 0) out.end();
+        else if (!exit) out.destroy(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
+        else out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || (exit.code == null ? `killed by ${exit.signal}` : `exit ${exit.code}`)));
+      });
+      ch.on("data", (d) => { if (!out.write(d)) { ch.pause(); out.once("drain", () => ch.resume()); } });
+      out.on("close", () => { try { ch.close(); } catch (_) { /* gone */ } });
+      ch.end();
+      resolve(out);
+    });
+  });
 }
 
 /** Write a file on the host over SFTP (mode 0600). */
@@ -185,6 +222,100 @@ export async function writeFile(host, remotePath, content) {
   }).finally(release);
 }
 
+function sftpOf(conn) {
+  return new Promise((resolve, reject) => conn.sftp((err, sftp) => (err ? reject(err) : resolve(sftp))));
+}
+
+/**
+ * Stream a file from the host over SFTP: { stream, size }. The SFTP session
+ * closes when the stream ends or fails.
+ */
+export async function openReadStream(host, remotePath) {
+  const entry = await connect(host);
+  touch(host.id);
+  const release = hold(host.id, entry);
+  const sftp = await sftpOf(entry.conn).catch((err) => { release(); throw err; });
+  const size = await new Promise((resolve, reject) => {
+    sftp.stat(remotePath, (err, st) => (err ? reject(Object.assign(err, { message: `${remotePath}: ${err.message}` })) : resolve(st.size)));
+  }).catch((err) => { sftp.end(); release(); throw err; });
+  const stream = sftp.createReadStream(remotePath, { highWaterMark: 256 * 1024 });
+  const end = () => { sftp.end(); release(); };
+  stream.once("close", end);
+  stream.once("error", end);
+  return { stream, size };
+}
+
+/**
+ * Write a readable stream to a file on the host (mode 0600). Streams into
+ * `cat` over an SSH exec channel: ssh2's SFTP write stream stalls after
+ * ~125 MiB. Fails if no data moves for `idleMs`. Resolves with the byte count.
+ */
+export async function writeStream(host, remotePath, readable, { idleMs = 120_000 } = {}) {
+  const entry = await connect(host);
+  const { conn } = entry;
+  touch(host.id);
+  const release = hold(host.id, entry);
+  const command = argvToCommand(["sh", "-c", 'umask 077 && cat > "$1"', "sh", remotePath]);
+  return new Promise((resolve, reject) => {
+    conn.exec(command, (err, ch) => {
+      if (err) return reject(err);
+      let bytes = 0;
+      let stderr = "";
+      let done = false;
+      let idle = null;
+      const finish = (e, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(idle);
+        if (e) {
+          readable.unpipe?.(ch);
+          readable.destroy?.();
+          try { ch.close(); } catch (_) { /* ignore */ }
+          reject(e);
+        } else resolve(value);
+      };
+      const bump = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => finish(new Error(`Stalled: no data for ${idleMs / 1000}s while writing ${remotePath}`)), idleMs);
+      };
+      bump();
+      let exitCode = null;
+      ch.stderr.on("data", (d) => { stderr += d.toString(); });
+      ch.resume(); // cat prints nothing, but an unread channel never emits "close"
+      ch.on("exit", (code) => { exitCode = code; });
+      ch.on("error", (e) => finish(e));
+      ch.on("close", (code) => {
+        const c = exitCode ?? code;
+        if (c === 0) finish(null, bytes);
+        else if (c == null) finish(new Error(`SSH connection to ${host.name} closed while writing ${remotePath}`));
+        else finish(new Error((stderr.trim() || `exit ${c}`).replace(/^cat:\s*/, "")));
+      });
+      readable.on("data", (d) => { bytes += d.length; bump(); });
+      readable.once("error", (e) => finish(e));
+      readable.pipe(ch); // ends the channel (EOF to cat) when the source ends
+    });
+  }).finally(release);
+}
+
+/** Destroy `stream` if it moves no data for `idleMs`; returns a stop function. */
+export function watchIdle(stream, idleMs, label) {
+  let t = null;
+  const arm = () => {
+    clearTimeout(t);
+    t = setTimeout(() => stream.destroy(new Error(`Stalled: no data for ${idleMs / 1000}s while reading ${label}`)), idleMs);
+  };
+  arm();
+  // Watching must not start the flow: data read before the consumer attaches
+  // (it may still be opening a channel) would be lost.
+  const wasFlowing = stream.readableFlowing === true;
+  stream.on("data", arm);
+  if (!wasFlowing) stream.pause();
+  const stop = () => clearTimeout(t);
+  stream.once("close", stop);
+  stream.once("end", stop);
+  return stop;
+}
+
 /** Open a TCP stream from the host to 127.0.0.1:port on the host (VNC console). */
 export async function forwardLocal(host, port) {
   const entry = await connect(host);
@@ -200,6 +331,87 @@ export async function forwardLocal(host, port) {
       }
     });
   });
+}
+
+/**
+ * Listen on unix socket `listenPath` on host `from`, and pipe every connection
+ * to it through Nexus Forge to unix socket `targetPath` on host `to`. The two
+ * hosts need no credentials for each other: each only trusts Nexus Forge.
+ * Put `listenPath` in a private (0700) directory: anyone who can connect to it
+ * reaches `targetPath` as `to`'s SSH user. Resolves { close() }.
+ */
+export async function forwardUnixSocket(from, listenPath, to, targetPath) {
+  const src = await connect(from);
+  const releaseSrc = hold(from.id, src);
+  let dst;
+  try {
+    dst = await connect(to);
+  } catch (err) {
+    releaseSrc();
+    throw err;
+  }
+  const releaseDst = hold(to.id, dst);
+  const channels = new Set();
+  const closeChannel = (ch) => { try { ch.close?.(); } catch (_) { /* gone */ } try { ch.destroy?.(); } catch (_) { /* gone */ } };
+  if (!src.unixForwards) {
+    src.unixForwards = new Map();
+    src.conn.on("unix connection", (info, accept, reject) => {
+      const handler = src.unixForwards.get(info.socketPath);
+      if (handler) handler(accept);
+      else reject();
+    });
+  }
+  src.unixForwards.set(listenPath, (accept) => {
+    const local = accept();
+    channels.add(local);
+    dst.conn.openssh_forwardOutStreamLocal(targetPath, (err, remote) => {
+      if (err) {
+        closeChannel(local);
+        return;
+      }
+      channels.add(remote);
+      const done = () => {
+        closeChannel(local);
+        closeChannel(remote);
+        channels.delete(local);
+        channels.delete(remote);
+      };
+      local.once("close", done);
+      remote.once("close", done);
+      local.on("error", done);
+      remote.on("error", done);
+      local.pipe(remote).pipe(local);
+    });
+  });
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    src.unixForwards.delete(listenPath);
+    await new Promise((resolve) => {
+      try {
+        src.conn.openssh_unforwardInStreamLocal(listenPath, () => resolve());
+      } catch (_) {
+        resolve();
+      }
+    });
+    for (const ch of channels) closeChannel(ch);
+    channels.clear();
+    releaseSrc();
+    releaseDst();
+  };
+  try {
+    await new Promise((resolve, reject) => {
+      src.conn.openssh_forwardInStreamLocal(listenPath, (err) => (err ? reject(err) : resolve()));
+    });
+  } catch (err) {
+    closed = true;
+    src.unixForwards.delete(listenPath);
+    releaseSrc();
+    releaseDst();
+    throw Object.assign(new Error(`Cannot listen on ${listenPath} on ${from.name}: ${err.message}. Is AllowStreamLocalForwarding disabled in its sshd_config?`), { status: 502 });
+  }
+  return { close };
 }
 
 /** Connect without a pinned key and report the presented fingerprint. */

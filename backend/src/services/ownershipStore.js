@@ -69,6 +69,20 @@ export function removeOwner(vmid) {
   }
 }
 
+/** Move a resource's ownership to a new id (a KVM guest that moved to another host). */
+export function renameOwner(fromId, toId) {
+  const from = String(fromId);
+  const to = String(toId);
+  if (!owners[from] || from === to) return false;
+  owners[to] = owners[from];
+  delete owners[from];
+  fireAndForget(prisma.$transaction([
+    prisma.resourceOwnership.deleteMany({ where: { vmid: to } }),
+    prisma.resourceOwnership.update({ where: { vmid: from }, data: { vmid: to } }),
+  ]), "ownership-rename");
+  return true;
+}
+
 export function listOwned(username) {
   return Object.entries(owners)
     .filter(([, o]) => o.username === username)

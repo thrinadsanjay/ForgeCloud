@@ -128,8 +128,8 @@ export function buildVolumeXml(o) {
     `  <name>${xmlEscape(o.name)}</name>`,
     `  <capacity unit="bytes">${bytes}</capacity>`,
     "  <target>",
-    '    <format type="qcow2"/>',
-    "    <compat>1.1</compat>",
+    o.format === "raw" ? '    <format type="raw"/>' : '    <format type="qcow2"/>',
+    o.format === "raw" ? null : "    <compat>1.1</compat>",
     "  </target>",
     o.backingPath
       ? `  <backingStore><path>${xmlEscape(o.backingPath)}</path><format type="${o.backingFormat === "raw" ? "raw" : "qcow2"}"/></backingStore>`
