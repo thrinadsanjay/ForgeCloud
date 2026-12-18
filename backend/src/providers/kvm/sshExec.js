@@ -44,12 +44,26 @@ function drop(hostId, only = null) {
   try { entry.conn.end(); } catch (_) { /* already closed */ }
 }
 
+// An idle connection is closed after IDLE_MS, but never while a command,
+// transfer or forwarded stream is still open on it: that would cut it off.
 function touch(hostId) {
   const entry = pool.get(hostId);
   if (!entry) return;
   clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => drop(hostId), IDLE_MS);
+  entry.timer = setTimeout(() => (entry.active > 0 ? touch(hostId) : drop(hostId, entry)), IDLE_MS);
   entry.timer.unref?.();
+}
+
+/** Count a channel as in use until the returned function is called. */
+function hold(hostId, entry) {
+  entry.active = (entry.active || 0) + 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    entry.active -= 1;
+    touch(hostId);
+  };
 }
 
 /**
@@ -71,7 +85,7 @@ export function connect(host, { allowTofu = false, fresh = false } = {}) {
     ));
   }
   const conn = new Client();
-  const entry = { conn, timer: null, fingerprint: null, ready: null };
+  const entry = { conn, timer: null, fingerprint: null, ready: null, active: 0 };
   entry.ready = new Promise((resolve, reject) => {
     let mismatch = null;
     let settled = false;
@@ -117,8 +131,10 @@ export function disconnect(hostId) {
  */
 export async function exec(host, argv, { input = null, timeoutMs = 120_000, check = true, allowTofu = false } = {}) {
   const command = argvToCommand(argv);
-  const { conn } = await connect(host, { allowTofu });
+  const entry = await connect(host, { allowTofu });
+  const { conn } = entry;
   touch(host.id);
+  const release = hold(host.id, entry);
   const result = await new Promise((resolve, reject) => {
     conn.exec(command, (err, stream) => {
       if (err) return reject(err);
@@ -131,14 +147,20 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
       }, timeoutMs);
       stream.on("data", (d) => { stdout += d.toString(); });
       stream.stderr.on("data", (d) => { stderr += d.toString(); });
-      stream.on("close", (code) => {
+      let exit = null;
+      stream.on("exit", (code, signal) => { exit = { code, signal }; });
+      stream.on("close", () => {
         clearTimeout(timer);
-        resolve({ code: code ?? 0, stdout, stderr });
+        // No exit status: the connection dropped or the command was killed.
+        // Never report that as success with whatever output arrived so far.
+        if (!exit) reject(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
+        else if (exit.code == null) reject(new Error(`${argv[0]} on ${host.name} was killed${exit.signal ? ` by ${exit.signal}` : ""}`));
+        else resolve({ code: exit.code, stdout, stderr });
       });
       if (input != null) stream.end(input);
       else stream.end();
     });
-  });
+  }).finally(release);
   if (check && result.code !== 0) {
     const msg = (result.stderr || result.stdout || `exit ${result.code}`).trim().split("\n").slice(-3).join(" ");
     throw Object.assign(new Error(msg.replace(/^error:\s*/i, "")), { code: result.code, stderr: result.stderr });
@@ -148,7 +170,9 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
 
 /** Write a file on the host over SFTP (mode 0600). */
 export async function writeFile(host, remotePath, content) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
+  const { conn } = entry;
+  const release = hold(host.id, entry);
   await new Promise((resolve, reject) => {
     conn.sftp((err, sftp) => {
       if (err) return reject(err);
@@ -158,16 +182,22 @@ export async function writeFile(host, remotePath, content) {
         else resolve();
       });
     });
-  });
+  }).finally(release);
 }
 
 /** Open a TCP stream from the host to 127.0.0.1:port on the host (VNC console). */
 export async function forwardLocal(host, port) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
+  const release = hold(host.id, entry);
   return new Promise((resolve, reject) => {
-    conn.forwardOut("127.0.0.1", 0, "127.0.0.1", Number(port), (err, stream) => {
-      if (err) reject(err);
-      else resolve(stream);
+    entry.conn.forwardOut("127.0.0.1", 0, "127.0.0.1", Number(port), (err, stream) => {
+      if (err) {
+        release();
+        reject(err);
+      } else {
+        stream.once("close", release);
+        resolve(stream);
+      }
     });
   });
 }
