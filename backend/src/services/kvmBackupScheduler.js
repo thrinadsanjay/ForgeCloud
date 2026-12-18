@@ -1,5 +1,5 @@
 import { prisma, fireAndForget } from "../db/client.js";
-import { runBackup, activity, BACKUP_MODES, DEFAULT_FULL_EVERY } from "../providers/kvm/kvmBackup.js";
+import { runBackup, activity, syncBackupsOffsite, BACKUP_MODES, DEFAULT_FULL_EVERY } from "../providers/kvm/kvmBackup.js";
 import { parseKvmRef, resourceLabel } from "../providers/refs.js";
 import { getKvmHost } from "../providers/kvm/kvmHostStore.js";
 import { nextRun, parseSchedule } from "./backupSchedule.js";
@@ -13,6 +13,7 @@ import { logAudit } from "./auditService.js";
 
 const jobs = new Map(); // vmid -> job
 const lastRuns = new Map(); // vmid -> { at, status, error, id, trigger } for runs with or without a job
+const lastOffsite = new Map(); // vmid -> { at, status, error, target, uploaded, pruned }
 const TICK_MS = 60_000;
 let timer = null;
 
@@ -111,16 +112,53 @@ export function deleteKvmBackupJob(vmid) {
 
 /** Last run (scheduled or manual) and what is running now. */
 export function kvmBackupStatus(vmid) {
-  return { running: activity(vmid), lastRun: lastRuns.get(String(vmid)) || null };
+  const key = String(vmid);
+  return { running: activity(key), lastRun: lastRuns.get(key) || null, lastOffsite: lastOffsite.get(key) || null };
 }
 
-function notifyFailure(vmid, error, trigger) {
+function recordOffsite(vmid, result, trigger) {
+  if (!result) return;
+  const rec = {
+    at: new Date().toISOString(),
+    status: result.error ? "failed" : "ok",
+    error: result.error || "",
+    target: result.target || "",
+    uploaded: result.uploaded || [],
+    pruned: result.pruned || [],
+  };
+  lastOffsite.set(String(vmid), rec);
+  // The backup itself is fine on the host; only the off-site copy failed.
+  if (result.error) notifyFailure(vmid, `${rec.target ? `target "${rec.target}": ` : ""}${result.error}`, trigger, "off-site copy");
+}
+
+/** Copy a guest's backups to its host's off-site target in the background. */
+export function startOffsiteSync(vmid, { actor = null } = {}) {
+  const key = String(vmid);
+  const cur = activity(key);
+  if (cur) throw Object.assign(new Error(`${/^[aeiou]/i.test(cur.kind) ? "An" : "A"} ${cur.kind} of this guest is already ${cur.state || "running"}`), { status: 409 });
+  const who = actor || { username: "system", role: "system" };
+  const p = syncBackupsOffsite({ vmid: key });
+  return p.then(
+    (result) => {
+      recordOffsite(key, result, "manual");
+      logAudit({ actor: who, action: "vm.backup.offsite", target: resourceLabel(key), status: "success", detail: { uploaded: result?.uploaded, pruned: result?.pruned } });
+      return result;
+    },
+    (err) => {
+      recordOffsite(key, { error: err.message }, "manual");
+      logAudit({ actor: who, action: "vm.backup.offsite", target: resourceLabel(key), status: "failure", detail: { error: err.message } });
+      return null;
+    },
+  );
+}
+
+function notifyFailure(vmid, error, trigger, what = "backup") {
   const owner = getOwner(vmid);
   const name = owner?.hostname || resourceLabel(vmid);
   const payload = {
     type: "error",
-    title: `Backup of ${name} failed`,
-    message: `The ${trigger} backup of ${name} (${resourceLabel(vmid)}) failed: ${error}`,
+    title: `${what[0].toUpperCase()}${what.slice(1)} of ${name} failed`,
+    message: `The ${trigger} ${what} of ${name} (${resourceLabel(vmid)}) failed: ${error}`,
     link: "/resources",
     meta: { vmid, category: "operations" },
   };
@@ -139,7 +177,7 @@ export function startKvmBackup(vmid, {
 }) {
   const key = String(vmid);
   const cur = activity(key);
-  if (cur) throw Object.assign(new Error(`A ${cur.kind} of this guest is already ${cur.state || "running"}`), { status: 409 });
+  if (cur) throw Object.assign(new Error(`${/^[aeiou]/i.test(cur.kind) ? "An" : "A"} ${cur.kind} of this guest is already ${cur.state || "running"}`), { status: 409 });
   if (!BACKUP_MODES.includes(mode)) throw badRequest("mode must be snapshot, suspend or stop");
   const host = getKvmHost(parseKvmRef(key).hostId);
   if (!host?.backupDir) throw Object.assign(new Error("This KVM host has no backup directory. Set one under Admin → KVM hosts."), { status: 409 });
@@ -155,6 +193,7 @@ export function startKvmBackup(vmid, {
   return runBackup({ vmid: key, mode, keepLast, incremental, fullEvery }).then(
     (manifest) => {
       record({ at: new Date().toISOString(), status: "ok", error: "", id: manifest.id, kind: manifest.kind, trigger });
+      recordOffsite(key, manifest.offsite, trigger);
       logAudit({ actor: who, action: "vm.backup.done", target: resourceLabel(key), status: "success", detail: { id: manifest.id, mode, kind: manifest.kind, parent: manifest.parent, trigger, sizeBytes: manifest.sizeBytes } });
       return manifest;
     },

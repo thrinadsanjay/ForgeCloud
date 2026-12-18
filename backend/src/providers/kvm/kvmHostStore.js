@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { prisma, fireAndForget } from "../../db/client.js";
+import { getBackupTarget } from "../../services/backupTargetStore.js";
 
 // KVM/QEMU hosts managed over SSH + libvirt. Kept in memory (hydrated at boot)
 // like the Docker host registry, persisted to the KvmHost table.
@@ -29,6 +30,7 @@ function rowToHost(row) {
     templatePool: row.templatePool || "default",
     network: row.network || "default",
     backupDir: row.backupDir || "",
+    offsiteTargetId: row.offsiteTargetId || "",
     templates: row.templates && typeof row.templates === "object" ? row.templates : {},
     enabled: row.enabled !== false,
     createdAt: row.createdAt?.toISOString?.() || row.createdAt,
@@ -55,6 +57,7 @@ function persist(host) {
     templatePool: host.templatePool,
     network: host.network,
     backupDir: host.backupDir || "",
+    offsiteTargetId: host.offsiteTargetId || "",
     templates: host.templates || {},
     enabled: host.enabled !== false,
   };
@@ -138,6 +141,11 @@ function validate(input, { partial = false } = {}) {
     if (!LIBVIRT_NAME_RE.test(name)) throw badRequest("Network must be a libvirt network name or bridge:<name>");
     out.network = v;
   }
+  if (has("offsiteTargetId")) {
+    const id = String(input.offsiteTargetId || "").trim();
+    if (id && !getBackupTarget(id)) throw badRequest("Unknown off-site backup target");
+    out.offsiteTargetId = id;
+  }
   if (has("backupDir")) {
     const dir = String(input.backupDir || "").trim().replace(/\/+$/, "");
     if (dir && (!BACKUP_DIR_RE.test(dir) || dir.split("/").some((seg) => seg === "." || seg === ".."))) {
@@ -163,6 +171,7 @@ export function createKvmHost(input) {
     templatePool: "default",
     network: "default",
     backupDir: "",
+    offsiteTargetId: "",
     templates: {},
     enabled: true,
     createdAt: now,
