@@ -194,14 +194,15 @@ function sftpOf(conn) {
  * closes when the stream ends or fails.
  */
 export async function openReadStream(host, remotePath) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
   touch(host.id);
-  const sftp = await sftpOf(conn);
+  const release = hold(host.id, entry);
+  const sftp = await sftpOf(entry.conn).catch((err) => { release(); throw err; });
   const size = await new Promise((resolve, reject) => {
     sftp.stat(remotePath, (err, st) => (err ? reject(Object.assign(err, { message: `${remotePath}: ${err.message}` })) : resolve(st.size)));
-  }).catch((err) => { sftp.end(); throw err; });
+  }).catch((err) => { sftp.end(); release(); throw err; });
   const stream = sftp.createReadStream(remotePath, { highWaterMark: 256 * 1024 });
-  const end = () => sftp.end();
+  const end = () => { sftp.end(); release(); };
   stream.once("close", end);
   stream.once("error", end);
   return { stream, size };
@@ -213,8 +214,10 @@ export async function openReadStream(host, remotePath) {
  * ~125 MiB. Fails if no data moves for `idleMs`. Resolves with the byte count.
  */
 export async function writeStream(host, remotePath, readable, { idleMs = 120_000 } = {}) {
-  const { conn } = await connect(host);
+  const entry = await connect(host);
+  const { conn } = entry;
   touch(host.id);
+  const release = hold(host.id, entry);
   const command = argvToCommand(["sh", "-c", 'umask 077 && cat > "$1"', "sh", remotePath]);
   return new Promise((resolve, reject) => {
     conn.exec(command, (err, ch) => {
@@ -246,14 +249,15 @@ export async function writeStream(host, remotePath, readable, { idleMs = 120_000
       ch.on("error", (e) => finish(e));
       ch.on("close", (code) => {
         const c = exitCode ?? code;
-        if (c === 0 || c == null) finish(null, bytes);
+        if (c === 0) finish(null, bytes);
+        else if (c == null) finish(new Error(`SSH connection to ${host.name} closed while writing ${remotePath}`));
         else finish(new Error((stderr.trim() || `exit ${c}`).replace(/^cat:\s*/, "")));
       });
       readable.on("data", (d) => { bytes += d.length; bump(); });
       readable.once("error", (e) => finish(e));
       readable.pipe(ch); // ends the channel (EOF to cat) when the source ends
     });
-  });
+  }).finally(release);
 }
 
 /** Destroy `stream` if it moves no data for `idleMs`; returns a stop function. */
