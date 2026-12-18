@@ -40,6 +40,8 @@ Any Linux machine with KVM and libvirt works: Debian/Ubuntu, RHEL/Rocky/Alma, Fe
 apt install qemu-system-x86 qemu-utils libvirt-daemon-system cloud-image-utils
 # RHEL family
 dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libvirtd
+# Optional, for file-level restore from backups
+apt install libguestfs-tools      # or: dnf install guestfs-tools
 ```
 
 1. **Pools.** Nexus Forge needs a storage pool for guest disks (`default` is fine) and a pool
@@ -159,6 +161,44 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
     missing, for example right after a target was assigned.
   * Give the key only list, get, put and delete on that bucket. Turn on bucket versioning or
     object lock if the copies must survive a compromised Nexus Forge server.
+* **File-level restore.** **Files…** on a backup opens a read-only file browser. Folders can be
+  browsed and filtered, files downloaded, and folders downloaded as `.tar.gz`. A set that is only
+  off-site is downloaded to the host first.
+  * How it works: libguestfs (`guestfish`) starts a small helper VM on the KVM host that opens
+    the backup's disks read-only, incremental chains included. The guest OS is mounted with its
+    own fstab layout; other filesystems (data disks, LVM volumes, btrfs subvolumes) appear as
+    extra volumes. The tree is exposed on the host through FUSE under
+    `/run/nexus-forge/browse/` and read with ordinary tools over SSH. Nothing from the guest
+    runs on the host.
+  * Guest data is untrusted. Every path is resolved on the host and must stay inside the
+    backup, so a guest symlink such as `/etc/x -> /etc/shadow` can never reach the host's files.
+    Links to absolute paths are followed inside the backup instead.
+  * Downloads use one-time links that are valid for a minute, so big files stream straight to
+    the browser. Opening a backup and each download are written to the audit log.
+  * Each open backup holds a helper VM (about 0.75 GiB of RAM). At most two are open per host,
+    and each closes when the window closes, after 15 minutes without use, or before its backup
+    is deleted or pruned.
+  * Needs `libguestfs-tools` (Debian/Ubuntu) or `guestfs-tools` (RHEL/Fedora), FUSE, and a
+    readable kernel in `/boot` for the helper VM. **Check host** reports this. Opening takes a few
+    seconds with KVM, and up to a minute on hosts without hardware virtualization.
+* **The Backups page** (top menu) shows backups across Proxmox and KVM in one place.
+  * Every guest the user can see is listed with its schedule, its last run, how many backups it
+    has, their size, and its off-site copies. Filters pick out guests without a schedule and those
+    whose last backup failed. **Manage…** opens the guest's backup dialog. For Proxmox guests
+    that dialog now also lists the guest's vzdump archives on the node's backup storages, with
+    **Restore as new…** (admins: the archive is restored under the next free VMID and the
+    guest is untouched) and **Delete**. Restoring over the guest stays in the Proxmox UI.
+  * Admins also see **Backups of deleted guests**: KVM backup sets whose guest no longer
+    exists on any host, per host and per off-site bucket, and Proxmox archives whose VMID is
+    gone. Each can be restored as a new guest or deleted.
+  * Restoring a KVM orphan is the disaster-recovery path. Pick a backup, a target host and a
+    name. Sets that aren't on the target host yet, the whole incremental chain included, are
+    copied there first, from another host over SSH or from the bucket. So a guest whose host
+    has died can be brought back on another host straight from the off-site copy.
+  * A host that doesn't answer could make its guests' backups look orphaned. When that
+    happens, the page marks every orphan as uncertain and says which source failed.
+  * The page refreshes its view every 15 seconds at most; **Refresh** asks every host and
+    bucket again.
 
 ### Known limits of Phase 1
 
@@ -173,13 +213,16 @@ dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libv
 
 ### Phase 2: data protection
 Done: full and incremental KVM backups (live, suspend or stop), schedules, chain-aware keep-last
-retention, off-site copies to S3-compatible storage, and restore over the guest or as a new guest (see "Backups and restore" above).
+retention, off-site copies to S3-compatible storage, file-level restore, restore over the guest
+or as a new guest, and one Backups page for Proxmox and KVM, with disaster-recovery restores of
+deleted guests onto any host (see "Backups and restore" above).
 Still to do:
 * Off-site copies to S3-compatible object storage are done (see above). Still open: a second
   host over SSH as a target, and retention by age (keep-daily/weekly/monthly) as well as keep-last.
-* File-level restore: mount a backup read-only with `qemu-nbd` or `guestmount` and browse it.
-* One backup page for both providers, with the Proxmox vzdump archives listed and restorable
-  from Nexus Forge too.
+* File-level restore is done (see above). Still open: putting files back into a running guest
+  directly (today they are downloaded).
+* Proxmox: restoring an archive over the existing guest, and the off-site copy of vzdump
+  archives (today that is Proxmox Backup Server's job).
 
 ### Phase 3: mobility
 * Live and offline migration between KVM hosts (`virsh migrate --live --persistent

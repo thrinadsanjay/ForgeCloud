@@ -16,6 +16,7 @@ import { openReadStream, writeStream, watchIdle, exec } from "./sshExec.js";
 // backing paths (../<parent>/vda.qcow2), so a downloaded chain works as is.
 
 const ID_RE = /^\d{8}T\d{6}Z$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FILE_RE = /^(?:[a-z]{2,4}\.qcow2|domain\.xml|backup\.json)$/;
 const LIST_TTL_MS = 30_000;
 const IDLE_MS = 120_000; // a transfer that moves no data for this long fails
@@ -116,6 +117,39 @@ export async function remoteListing(target, uuid, { fresh = false } = {}) {
     // Don't keep showing a stale listing once the bucket stops answering.
     cache.delete(key);
     throw err;
+  }
+}
+
+/**
+ * Every guest the target holds: Map uuid -> [{ id, sizeBytes, complete }],
+ * newest first. One listing for the whole target; no manifests are read.
+ */
+export async function targetCatalog(target) {
+  const s3 = s3ClientFor(target);
+  const base = `${targetKey(target, "kvm")}/`;
+  const objects = await listAll(s3, target.bucket, base);
+  const byGuest = new Map();
+  for (const o of objects) {
+    const uuid = o.Key.slice(base.length).split("/")[0];
+    if (!UUID_RE.test(uuid)) continue;
+    if (!byGuest.has(uuid)) byGuest.set(uuid, []);
+    byGuest.get(uuid).push(o);
+  }
+  const out = new Map();
+  for (const [uuid, objs] of byGuest) {
+    const groups = groupObjects(objs, `${base}${uuid}/`);
+    out.set(uuid, groups.map((g) => ({ id: g.id, sizeBytes: g.sizeBytes, complete: g.hasManifest })));
+  }
+  return out;
+}
+
+/** The manifest of one off-site set (parsed), or null. */
+export async function remoteManifest(target, uuid, id) {
+  try {
+    const r = await s3ClientFor(target).send(new GetObjectCommand({ Bucket: target.bucket, Key: `${guestPrefix(target, uuid)}${id}/backup.json` }));
+    return JSON.parse(await bodyText(r.Body));
+  } catch {
+    return null;
   }
 }
 

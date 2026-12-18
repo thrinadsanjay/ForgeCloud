@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import crypto from "crypto";
 import { Client } from "ssh2";
 
@@ -138,15 +139,16 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
   const result = await new Promise((resolve, reject) => {
     conn.exec(command, (err, stream) => {
       if (err) return reject(err);
-      let stdout = "";
+      // Collect bytes and decode once: a chunk can end inside a multi-byte character.
+      const out = [];
+      const errOut = [];
       stream.on("error", reject);
-      let stderr = "";
       const timer = setTimeout(() => {
         try { stream.close(); } catch (_) { /* ignore */ }
         reject(new Error(`Command timed out on ${host.name}: ${argv[0]} ${argv[1] || ""}`));
       }, timeoutMs);
-      stream.on("data", (d) => { stdout += d.toString(); });
-      stream.stderr.on("data", (d) => { stderr += d.toString(); });
+      stream.on("data", (d) => out.push(Buffer.from(d)));
+      stream.stderr.on("data", (d) => errOut.push(Buffer.from(d)));
       let exit = null;
       stream.on("exit", (code, signal) => { exit = { code, signal }; });
       stream.on("close", () => {
@@ -155,7 +157,7 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
         // Never report that as success with whatever output arrived so far.
         if (!exit) reject(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
         else if (exit.code == null) reject(new Error(`${argv[0]} on ${host.name} was killed${exit.signal ? ` by ${exit.signal}` : ""}`));
-        else resolve({ code: exit.code, stdout, stderr });
+        else resolve({ code: exit.code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(errOut).toString("utf8") });
       });
       if (input != null) stream.end(input);
       else stream.end();
@@ -166,6 +168,41 @@ export async function exec(host, argv, { input = null, timeoutMs = 120_000, chec
     throw Object.assign(new Error(msg.replace(/^error:\s*/i, "")), { code: result.code, stderr: result.stderr });
   }
   return result;
+}
+
+/**
+ * Run argv on the host and return its stdout as a readable stream. The stream
+ * fails if the command exits non-zero (with the end of stderr as the message);
+ * destroying it closes the channel.
+ */
+export async function execStream(host, argv) {
+  const entry = await connect(host);
+  touch(host.id);
+  const release = hold(host.id, entry);
+  const command = argvToCommand(argv);
+  return new Promise((resolve, reject) => {
+    entry.conn.exec(command, (err, ch) => {
+      if (err) {
+        release();
+        return reject(err);
+      }
+      const out = new PassThrough();
+      let stderr = "";
+      let exit = null;
+      ch.stderr.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
+      ch.on("exit", (code, signal) => { exit = { code, signal }; });
+      ch.on("close", () => {
+        release();
+        if (exit?.code === 0) out.end();
+        else if (!exit) out.destroy(new Error(`SSH connection to ${host.name} closed before ${argv[0]} finished`));
+        else out.destroy(new Error(stderr.trim().split("\n").slice(-2).join(" ") || (exit.code == null ? `killed by ${exit.signal}` : `exit ${exit.code}`)));
+      });
+      ch.on("data", (d) => { if (!out.write(d)) { ch.pause(); out.once("drain", () => ch.resume()); } });
+      out.on("close", () => { try { ch.close(); } catch (_) { /* gone */ } });
+      ch.end();
+      resolve(out);
+    });
+  });
 }
 
 /** Write a file on the host over SFTP (mode 0600). */

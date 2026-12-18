@@ -20,6 +20,7 @@ import Admin from "./pages/Admin.jsx";
 import Audit from "./pages/Audit.jsx";
 import Support from "./pages/Support.jsx";
 import Usage from "./pages/Usage.jsx";
+import Backups from "./pages/Backups.jsx";
 import Notifications from "./pages/Notifications.jsx";
 
 function RequestsRedirect() {
@@ -59,6 +60,7 @@ export default function App() {
               <Route path="/deployments" element={<ProtectedRoute><Deployments /></ProtectedRoute>} />
               <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
               <Route path="/usage" element={<ProtectedRoute><Usage /></ProtectedRoute>} />
+              <Route path="/backups" element={<ProtectedRoute><Backups /></ProtectedRoute>} />
               <Route path="/requests" element={<ProtectedRoute><RequestsRedirect /></ProtectedRoute>} />
               <Route path="/admin" element={<ProtectedRoute adminOnly><Admin /></ProtectedRoute>} />
               <Route path="/audit" element={<ProtectedRoute adminOnly><Audit /></ProtectedRoute>} />

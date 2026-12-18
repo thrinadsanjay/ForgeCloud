@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getBackupConfig, saveBackupConfig, deleteBackupConfig, runBackupNow,
   listBackupSets, deleteBackupSet, restoreBackupSet, syncBackupsOffsite,
+  listPveArchives, restorePveArchive, deletePveArchive,
 } from "../api/client.js";
 import { useDialog } from "./DialogProvider.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import Toggle from "./Toggle.jsx";
+import BackupFileBrowser from "./BackupFileBrowser.jsx";
 
 const errMsg = (e) => e.response?.data?.error || e.message;
 
@@ -26,6 +28,8 @@ function fmtStamp(id) {
     .toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+
+const RUNNING_LABEL = { backup: "Backing up", restore: "Restoring", "off-site copy": "Copying off-site", download: "Downloading" };
 
 const STATE_BADGE = { complete: "badge-running", running: "badge-warn", incomplete: "badge-neutral" };
 
@@ -50,6 +54,77 @@ function parseSchedule(schedule) {
   return null;
 }
 
+// Proxmox: vzdump archives of this guest on the node's backup storages.
+function PveArchives({ type, vmid, isAdmin, confirm, onChanged }) {
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const load = useCallback(() => listPveArchives(vmid, type === "lxc" ? "lxc" : "vm")
+    .then(setList).catch((e) => { setList([]); setError(errMsg(e)); }), [type, vmid]);
+  useEffect(() => { load(); }, [load]);
+
+  const restore = async (a) => {
+    if (!(await confirm({ title: "Restore as a new guest", message: `Restore the archive from ${fmtTime(a.createdAt)} as a new guest with the next free VMID? This guest is not changed.`, confirmLabel: "Restore" }))) return;
+    setBusy(a.volid); setError(""); setNotice("");
+    try {
+      const r = await restorePveArchive({ volid: a.volid, type: a.subtype === "lxc" ? "lxc" : "qemu" });
+      setNotice(`Restored as guest ${r.vmid}.`);
+      onChanged?.();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const remove = async (a) => {
+    if (!(await confirm({ title: "Delete backup", message: `Delete the archive from ${fmtTime(a.createdAt)} (${a.volid})? This can't be undone.`, confirmLabel: "Delete", tone: "danger" }))) return;
+    setBusy(a.volid); setError(""); setNotice("");
+    try {
+      await deletePveArchive(a.volid);
+      setNotice("Backup deleted.");
+      await load();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <div className="backup-sets" style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <h4 style={{ margin: 0 }}>Backups</h4>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={!!busy}>Refresh</button>
+      </div>
+      {error && <div className="login-error" style={{ marginBottom: 8 }}>{error}</div>}
+      {notice && <div className="set-notice" style={{ marginBottom: 8 }}>{notice}</div>}
+      {list == null ? <div className="empty">Loading…</div> : list.length === 0 ? <div className="empty">No backups of this guest on the node's backup storages.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="table table-dense">
+            <thead><tr><th>Taken</th><th>Size</th><th>Storage</th><th /></tr></thead>
+            <tbody>
+              {list.map((a) => (
+                <tr key={a.volid} title={a.notes || a.volid}>
+                  <td style={{ whiteSpace: "nowrap" }}>{fmtTime(a.createdAt)}{a.protected && <span className="badge badge-neutral" style={{ marginLeft: 6 }}>protected</span>}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{fmtSize(a.size)}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>{a.storage}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    {isAdmin && <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => restore(a)}>{busy === a.volid ? "Working…" : "Restore as new…"}</button>}
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy || a.protected} onClick={() => remove(a)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>To restore over this guest, use the Proxmox UI.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function BackupModal({ resource, onClose, onChanged }) {
   const { type, vmid, name } = resource;
   const { confirm } = useDialog();
@@ -71,6 +146,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
   const [offsite, setOffsite] = useState(null); // { target, keepLast, error } when the host copies off-site
   const [lastOffsite, setLastOffsite] = useState(null);
   const [restore, setRestore] = useState(null); // { id, target, hostname, start }
+  const [browse, setBrowse] = useState(null); // { id, label } while the file browser is open
   const isKvm = !!kvm;
 
   const loadSets = useCallback(() => listBackupSets(type, vmid)
@@ -358,7 +434,7 @@ export default function BackupModal({ resource, onClose, onChanged }) {
               {isKvm && (
                 <div className="muted" style={{ fontSize: 12, margin: "0 0 12px", lineHeight: 1.6 }} data-testid="backup-status">
                   {kvm.running
-                    ? <div><span className="badge badge-warn">{kvm.running.kind === "restore" ? "Restoring" : "Backing up"}</span> {kvm.running.state || "running"}…</div>
+                    ? <div><span className="badge badge-warn">{RUNNING_LABEL[kvm.running.kind] || "Backing up"}</span> {kvm.running.state || "running"}…</div>
                     : null}
                   {kvm.config?.enabled && kvm.nextRunAt && <div>Next run: {fmtTime(kvm.nextRunAt)}</div>}
                   {(kvm.lastRun || kvm.config?.lastRunAt) && (() => {
@@ -396,6 +472,10 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                 </div>
               </div>
             </form>
+          )}
+
+          {!isKvm && !loading && !error && (
+            <PveArchives type={type} vmid={vmid} isAdmin={isAdmin} confirm={confirm} onChanged={onChanged} />
           )}
 
           {isKvm && storages.length > 0 && (
@@ -465,6 +545,17 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                           )}
                         </td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap", paddingLeft: 0 }}>
+                          {b.state === "complete" && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={working}
+                              title="Browse the files in this backup and download some of them"
+                              onClick={() => setBrowse({ id: b.id, label: fmtStamp(b.id) })}
+                            >
+                              Files…
+                            </button>
+                          )}
                           {b.state === "complete" && (
                             <button
                               type="button"
@@ -544,6 +635,11 @@ export default function BackupModal({ resource, onClose, onChanged }) {
           )}
         </div>
       </div>
+      {browse && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <BackupFileBrowser resource={resource} backup={browse} onClose={() => setBrowse(null)} />
+        </div>
+      )}
     </div>
   );
 }
