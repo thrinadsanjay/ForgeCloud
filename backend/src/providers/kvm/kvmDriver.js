@@ -144,12 +144,26 @@ export function parseNameList(text) {
  * libvirt 10 deletes checkpoints of a shut-off guest only as metadata, so the
  * bitmaps are then removed from the disks with qemu-img.
  */
+/**
+ * Delete one checkpoint of a running guest. If QEMU no longer has its bitmap
+ * (QEMU drops inconsistent bitmaps after a crash), libvirt cannot delete it
+ * and only its metadata is removed.
+ */
+async function deleteCheckpoint(host, uuid, name) {
+  try {
+    await virsh(host, ["checkpoint-delete", uuid, name]);
+  } catch (err) {
+    if (!/not found in backing chain|bitmap .* not found/i.test(err.message)) throw err;
+    await virsh(host, ["checkpoint-delete", uuid, name, "--metadata"]);
+  }
+}
+
 async function dropCheckpoints(host, uuid) {
   const { stdout, code } = await virsh(host, ["checkpoint-list", uuid, "--name", "--topological"], { check: false });
   const names = code === 0 ? parseNameList(stdout) : [];
   if (!names.length) return 0;
   if ((await domState(host, uuid)) !== "stopped") {
-    for (const n of [...names].reverse()) await virsh(host, ["checkpoint-delete", uuid, n]);
+    for (const n of [...names].reverse()) await deleteCheckpoint(host, uuid, n);
     return names.length;
   }
   const { stdout: blk } = await virsh(host, ["domblklist", uuid, "--details", "--inactive"]);
@@ -768,6 +782,7 @@ export async function getContainerIp() { return null; }
 
 export {
   dropCheckpoints,
+  deleteCheckpoint,
   ctx as kvmContext,
   hostOrThrow as kvmHostOrThrow,
   readMeta,

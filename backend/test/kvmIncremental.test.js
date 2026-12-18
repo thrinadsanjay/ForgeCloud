@@ -26,6 +26,8 @@ test("planBackup: incremental only from the newest checkpoint's complete set, wi
   const sets = [B, A];
   assert.equal(planBackup({ sets, checkpoints: [], targets: ["vda"] }).kind, "full");
   assert.equal(planBackup({ sets, checkpoints: ["other-tool"], targets: ["vda"] }).kind, "full");
+  // unrelated checkpoints come in any order: the newest by name wins
+  assert.equal(planBackup({ sets, checkpoints: ["nf-20261202T000000Z", "nf-20261101T000000Z"], targets: ["vda"] }).parent, B.id);
   assert.deepEqual(
     planBackup({ sets, checkpoints: ["nf-20261202T000000Z"], targets: ["vda"] }),
     { kind: "incremental", parent: B.id, checkpoint: "nf-20261202T000000Z", depth: 2 },

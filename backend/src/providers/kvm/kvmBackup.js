@@ -4,7 +4,7 @@ import { exec, writeFile } from "./sshExec.js";
 import { buildDomainXml, buildVolumeXml, xmlEscape } from "./domainXml.js";
 import {
   virsh, kvmContext, readMeta, domState, domStats, sanitizeDomName, waitForState,
-  ignoreError, startVm, SEED_TARGETS, parseBlockList, parseNameList, dropCheckpoints,
+  ignoreError, startVm, SEED_TARGETS, parseBlockList, parseNameList, dropCheckpoints, deleteCheckpoint,
 } from "./kvmDriver.js";
 import { kvmRef } from "../refs.js";
 
@@ -118,7 +118,10 @@ export function buildCheckpointXml(name, disks, allTargets = []) {
  */
 export function planBackup({ sets, checkpoints, targets, fullEvery = DEFAULT_FULL_EVERY }) {
   const full = (reason) => ({ kind: "full", reason });
-  const ours = checkpoints.filter((c) => c.startsWith(CHECKPOINT_PREFIX));
+  // By name, not topology: names carry the UTC stamp, while libvirt's
+  // topological order says nothing about unrelated checkpoints (one left
+  // behind by a crash, for example).
+  const ours = checkpoints.filter((c) => c.startsWith(CHECKPOINT_PREFIX)).sort();
   const latest = ours[ours.length - 1];
   if (!latest) return full("no checkpoint yet");
   const parent = sets.find((x) => x.complete && x.checkpoint === latest);
@@ -398,7 +401,8 @@ async function doBackup(host, uuid, mode, entry, { incremental = false, fullEver
     // Only the newest checkpoint is needed for the next incremental backup.
     if (checkpoint) {
       for (const c of (await listCheckpoints(host, uuid)).reverse()) {
-        if (c !== checkpoint && c.startsWith(CHECKPOINT_PREFIX)) await virsh(host, ["checkpoint-delete", uuid, c], { check: false });
+        if (c === checkpoint || !c.startsWith(CHECKPOINT_PREFIX)) continue;
+        await deleteCheckpoint(host, uuid, c).catch((e) => console.warn(`[kvm-backup] could not delete checkpoint ${c}: ${e.message}`));
       }
     }
 
