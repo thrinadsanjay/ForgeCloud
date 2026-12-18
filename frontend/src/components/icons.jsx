@@ -256,6 +256,18 @@ export function IconCopy(props) {
 }
 
 // External open.
+// Two arrows between hosts: migrate a guest.
+export function IconMigrate(props) {
+  return (
+    <Svg {...props}>
+      <polyline points="17 2 21 6 17 10" />
+      <path d="M3 6h18" />
+      <polyline points="7 14 3 18 7 22" />
+      <path d="M21 18H3" />
+    </Svg>
+  );
+}
+
 export function IconExternal(props) {
   return (
     <Svg {...props}>

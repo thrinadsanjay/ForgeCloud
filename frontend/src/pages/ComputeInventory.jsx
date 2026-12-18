@@ -12,6 +12,7 @@ import RowMenu from "../components/RowMenu.jsx";
 import TagsMenu from "../components/TagsMenu.jsx";
 import SnapshotModal from "../components/SnapshotModal.jsx";
 import BackupModal from "../components/BackupModal.jsx";
+import MigrateModal from "../components/MigrateModal.jsx";
 import {
   IconPlay,
   IconPower,
@@ -25,6 +26,7 @@ import {
   IconActions,
   IconCamera,
   IconArchive,
+  IconMigrate,
 } from "../components/icons.jsx";
 import EmptyState from "../components/EmptyState.jsx";
 import ProviderStatusBanner from "../components/ProviderStatusBanner.jsx";
@@ -230,6 +232,7 @@ export default function ComputeInventory() {
   const [editTarget, setEditTarget] = useState(null);        // resource being edited
   const [extendTarget, setExtendTarget] = useState(null);    // resource whose expiry is being extended
   const [snapshotTarget, setSnapshotTarget] = useState(null); // resource whose snapshots are managed
+  const [migrateTarget, setMigrateTarget] = useState(null);  // KVM guest to move to another host
   const [backupTarget, setBackupTarget] = useState(null);    // resource whose backup is configured
 
   const load = () => getResources().then(setResources).catch((e) => setError(e.response?.data?.error || e.message));
@@ -494,6 +497,7 @@ export default function ComputeInventory() {
                       },
                       r.type === "vm" && r.capabilities?.snapshots !== false && { key: "snapshot", label: "Snapshot", icon: <IconCamera size={15} />, onClick: () => setSnapshotTarget(r) },
                       r.type === "vm" && r.capabilities?.backups !== false && { key: "backup", label: "Configure backup", icon: <IconArchive size={15} />, onClick: () => setBackupTarget(r) },
+                      isAdmin && r.provider === "kvm" && !r.template && { key: "migrate", label: "Migrate to another host", icon: <IconMigrate size={15} />, onClick: () => setMigrateTarget(r) },
                       isAdmin && { key: "delete", label: "Delete", icon: <IconTrash size={15} />, danger: true, onClick: () => act(r, "delete") },
                     ].filter(Boolean);
 
@@ -595,6 +599,14 @@ export default function ComputeInventory() {
           resource={snapshotTarget}
           onClose={() => setSnapshotTarget(null)}
           onChanged={() => setTimeout(load, 1200)}
+        />
+      )}
+
+      {migrateTarget && (
+        <MigrateModal
+          resource={migrateTarget}
+          onClose={() => { setMigrateTarget(null); load(); }}
+          onChanged={() => setTimeout(load, 500)}
         />
       )}
 

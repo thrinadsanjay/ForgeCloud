@@ -338,6 +338,14 @@ export const deletePveArchive = (volid) => api.post("/backups/pve/delete", { vol
 export const syncBackupsOffsite = (type, vmid) =>
   api.post(`/resources/${type}/${vmid}/backups/offsite-sync`).then((r) => r.data);
 
+// --- KVM migration (admins) ---
+export const checkKvmMigration = (vmid, target, mode) =>
+  api.get(`/resources/vm/${encodeURIComponent(vmid)}/migration/check`, { params: { target, mode: mode || undefined }, timeout: 60000 }).then((r) => r.data);
+export const startKvmMigration = (vmid, body) =>
+  api.post(`/resources/vm/${encodeURIComponent(vmid)}/migrate`, body, { timeout: 120000 }).then((r) => r.data);
+export const getKvmMigration = (vmid) =>
+  api.get(`/resources/vm/${encodeURIComponent(vmid)}/migration`).then((r) => r.data);
+
 // --- Tags ---
 export const setResourceTags = (type, vmid, tags) =>
   api.put(`/resources/${type}/${vmid}/tags`, { tags }).then((r) => r.data);
