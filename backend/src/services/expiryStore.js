@@ -96,6 +96,20 @@ export function removeExpiry(vmid) {
   }
 }
 
+/** Move a resource's expiry to a new id (a KVM guest that moved to another host). */
+export function renameExpiry(fromId, toId) {
+  const from = String(fromId);
+  const to = String(toId);
+  if (!expiry[from] || from === to) return false;
+  expiry[to] = expiry[from];
+  delete expiry[from];
+  fireAndForget(prisma.$transaction([
+    prisma.resourceExpiry.deleteMany({ where: { vmid: to } }),
+    prisma.resourceExpiry.update({ where: { vmid: from }, data: { vmid: to } }),
+  ]), "expiry-rename");
+  return true;
+}
+
 export function allExpiries() {
   return expiry;
 }

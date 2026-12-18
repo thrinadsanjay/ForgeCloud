@@ -259,6 +259,15 @@ export function activity(vmid) {
   }
 }
 
+/** Mark a guest busy for another long job (a migration); refused while one runs. */
+export function claimGuest(uuid, kind) {
+  return claim(uuid, kind);
+}
+
+export function releaseGuest(uuid, entry) {
+  if (busy.get(uuid) === entry) busy.delete(uuid);
+}
+
 function claim(uuid, kind) {
   const cur = busy.get(uuid);
   if (cur) throw badRequest(`${/^[aeiou]/i.test(cur.kind) ? "An" : "A"} ${cur.kind} of this guest is already ${cur.state || "running"}`, 409);
@@ -985,6 +994,40 @@ export async function restoreFromSource({ source, uuid, id, targetHostId, hostna
   } finally {
     busy.delete(uuid);
   }
+}
+
+/**
+ * After a guest moved from `srcHost` to `dstHost`: copy its complete backup
+ * sets (parents first) into dstHost's backup directory, then remove them from
+ * srcHost. Returns { moved, kept, note }; never throws for a failed copy, so a
+ * finished migration is not reported as failed. The caller holds the guest.
+ */
+export async function moveBackupSets(srcHost, dstHost, uuid, entry = null) {
+  if (!srcHost.backupDir) return { moved: 0, kept: 0, note: "" };
+  let sets;
+  try {
+    sets = await listSets(srcHost, uuid);
+  } catch (err) {
+    return { moved: 0, kept: 0, note: `Could not list the backups on ${srcHost.name}: ${err.message}` };
+  }
+  const complete = sets.filter((s) => s.complete);
+  if (!complete.length) return { moved: 0, kept: 0, note: "" };
+  if (!dstHost.backupDir) {
+    return { moved: 0, kept: complete.length, note: `${dstHost.name} has no backup directory, so ${complete.length} backup(s) stay on ${srcHost.name}. They are listed on the Backups page.` };
+  }
+  const order = [...complete].sort((a, b) => (a.depth || 0) - (b.depth || 0) || a.id.localeCompare(b.id));
+  const here = new Set((await listSets(dstHost, uuid).catch(() => [])).filter((s) => s.complete).map((s) => s.id));
+  try {
+    for (const [i, set] of order.entries()) {
+      if (entry) entry.state = `moving backups ${i + 1}/${order.length}`;
+      if (!here.has(set.id)) await copySetBetweenHosts(srcHost, dstHost, uuid, set, entry);
+    }
+  } catch (err) {
+    return { moved: 0, kept: complete.length, note: `Moving the backups failed (${err.message}); they stay on ${srcHost.name}.` };
+  }
+  await beforeRemoval(srcHost, uuid, sets.map((s) => s.id));
+  await exec(srcHost, ["rm", "-rf", "--", guestDir(srcHost, uuid)], { check: false });
+  return { moved: order.length, kept: 0, note: "" };
 }
 
 /** Delete one set at a source (refused while newer sets there build on it). */

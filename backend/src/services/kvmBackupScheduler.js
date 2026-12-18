@@ -102,6 +102,28 @@ export function saveKvmBackupJob(vmid, {
   return job;
 }
 
+/** Move a guest's schedule and last-run records to its new id after a migration. */
+export function renameKvmBackupJob(fromId, toId) {
+  const from = String(fromId);
+  const to = String(toId);
+  if (from === to) return false;
+  for (const map of [lastRuns, lastOffsite]) {
+    if (map.has(from)) {
+      map.set(to, map.get(from));
+      map.delete(from);
+    }
+  }
+  const job = jobs.get(from);
+  if (!job) return false;
+  jobs.delete(from);
+  jobs.set(to, { ...job, vmid: to });
+  fireAndForget(prisma.$transaction([
+    prisma.kvmBackupJob.deleteMany({ where: { vmid: to } }),
+    prisma.kvmBackupJob.update({ where: { vmid: from }, data: { vmid: to } }),
+  ]), "kvm-backup-job-rename");
+  return true;
+}
+
 export function deleteKvmBackupJob(vmid) {
   const key = String(vmid);
   if (!jobs.has(key)) return false;

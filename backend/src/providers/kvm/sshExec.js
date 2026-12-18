@@ -333,6 +333,87 @@ export async function forwardLocal(host, port) {
   });
 }
 
+/**
+ * Listen on unix socket `listenPath` on host `from`, and pipe every connection
+ * to it through Nexus Forge to unix socket `targetPath` on host `to`. The two
+ * hosts need no credentials for each other: each only trusts Nexus Forge.
+ * Put `listenPath` in a private (0700) directory: anyone who can connect to it
+ * reaches `targetPath` as `to`'s SSH user. Resolves { close() }.
+ */
+export async function forwardUnixSocket(from, listenPath, to, targetPath) {
+  const src = await connect(from);
+  const releaseSrc = hold(from.id, src);
+  let dst;
+  try {
+    dst = await connect(to);
+  } catch (err) {
+    releaseSrc();
+    throw err;
+  }
+  const releaseDst = hold(to.id, dst);
+  const channels = new Set();
+  const closeChannel = (ch) => { try { ch.close?.(); } catch (_) { /* gone */ } try { ch.destroy?.(); } catch (_) { /* gone */ } };
+  if (!src.unixForwards) {
+    src.unixForwards = new Map();
+    src.conn.on("unix connection", (info, accept, reject) => {
+      const handler = src.unixForwards.get(info.socketPath);
+      if (handler) handler(accept);
+      else reject();
+    });
+  }
+  src.unixForwards.set(listenPath, (accept) => {
+    const local = accept();
+    channels.add(local);
+    dst.conn.openssh_forwardOutStreamLocal(targetPath, (err, remote) => {
+      if (err) {
+        closeChannel(local);
+        return;
+      }
+      channels.add(remote);
+      const done = () => {
+        closeChannel(local);
+        closeChannel(remote);
+        channels.delete(local);
+        channels.delete(remote);
+      };
+      local.once("close", done);
+      remote.once("close", done);
+      local.on("error", done);
+      remote.on("error", done);
+      local.pipe(remote).pipe(local);
+    });
+  });
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    src.unixForwards.delete(listenPath);
+    await new Promise((resolve) => {
+      try {
+        src.conn.openssh_unforwardInStreamLocal(listenPath, () => resolve());
+      } catch (_) {
+        resolve();
+      }
+    });
+    for (const ch of channels) closeChannel(ch);
+    channels.clear();
+    releaseSrc();
+    releaseDst();
+  };
+  try {
+    await new Promise((resolve, reject) => {
+      src.conn.openssh_forwardInStreamLocal(listenPath, (err) => (err ? reject(err) : resolve()));
+    });
+  } catch (err) {
+    closed = true;
+    src.unixForwards.delete(listenPath);
+    releaseSrc();
+    releaseDst();
+    throw Object.assign(new Error(`Cannot listen on ${listenPath} on ${from.name}: ${err.message}. Is AllowStreamLocalForwarding disabled in its sshd_config?`), { status: 502 });
+  }
+  return { close };
+}
+
 /** Connect without a pinned key and report the presented fingerprint. */
 export async function probeFingerprint(host) {
   const entry = await connect({ ...host, hostKeySha256: host.hostKeySha256 || "" }, { allowTofu: true, fresh: true });
