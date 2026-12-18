@@ -1,5 +1,5 @@
 import {
-  ListObjectsV2Command, GetObjectCommand, DeleteObjectsCommand,
+  ListObjectsV2Command, GetObjectCommand, DeleteObjectsCommand, HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { getBackupTarget, s3ClientFor, targetKey } from "../../services/backupTargetStore.js";
@@ -145,6 +145,11 @@ export async function uploadSet(target, host, uuid, localDir, set, { onProgress 
       stream.destroy();
       throw err;
     }
+    // A short upload must not pass for a complete copy (backup.json comes last).
+    const head = await s3.send(new HeadObjectCommand({ Bucket: target.bucket, Key: `${prefix}${file}` }));
+    if (Number(head.ContentLength) !== size) {
+      throw new Error(`Upload of ${file} is incomplete: ${head.ContentLength} of ${size} bytes`);
+    }
   }
 }
 
@@ -156,7 +161,10 @@ export async function downloadSet(target, host, uuid, localDir, set) {
   try {
     for (const file of [...setFiles(set), "backup.json"]) {
       const r = await s3.send(new GetObjectCommand({ Bucket: target.bucket, Key: `${prefix}${file}` }));
-      await writeStream(host, `${localDir}/${file}`, r.Body, { idleMs: IDLE_MS });
+      const written = await writeStream(host, `${localDir}/${file}`, r.Body, { idleMs: IDLE_MS });
+      if (r.ContentLength != null && written !== Number(r.ContentLength)) {
+        throw new Error(`Download of ${file} is incomplete: ${written} of ${r.ContentLength} bytes`);
+      }
     }
   } catch (err) {
     await exec(host, ["rm", "-rf", "--", localDir], { check: false }).catch(() => {});
