@@ -11668,4 +11668,4 @@ button.linkish {
 /* Backup sets list in the backup modal (KVM) */
 .backup-sets-table th, .backup-sets-table td { padding: 8px 8px; font-size: 13px; }
 .backup-sets-table .btn-sm { padding: 4px 8px; }
-.ch-modal.backup-modal-kvm { max-width: 680px; }
+.ch-modal.backup-modal-kvm { max-width: 800px; }

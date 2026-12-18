@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getBackupConfig, saveBackupConfig, deleteBackupConfig, runBackupNow,
   listBackupSets, deleteBackupSet, restoreBackupSet, syncBackupsOffsite,
+  listPveArchives, restorePveArchive, deletePveArchive,
 } from "../api/client.js";
 import { useDialog } from "./DialogProvider.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -51,6 +52,77 @@ function parseSchedule(schedule) {
   m = /^(mon|tue|wed|thu|fri|sat|sun)\s+(\d{2}:\d{2})$/i.exec(s);
   if (m) return { frequency: "weekly", day: m[1].toLowerCase(), time: m[2] };
   return null;
+}
+
+// Proxmox: vzdump archives of this guest on the node's backup storages.
+function PveArchives({ type, vmid, isAdmin, confirm, onChanged }) {
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const load = useCallback(() => listPveArchives(vmid, type === "lxc" ? "lxc" : "vm")
+    .then(setList).catch((e) => { setList([]); setError(errMsg(e)); }), [type, vmid]);
+  useEffect(() => { load(); }, [load]);
+
+  const restore = async (a) => {
+    if (!(await confirm({ title: "Restore as a new guest", message: `Restore the archive from ${fmtTime(a.createdAt)} as a new guest with the next free VMID? This guest is not changed.`, confirmLabel: "Restore" }))) return;
+    setBusy(a.volid); setError(""); setNotice("");
+    try {
+      const r = await restorePveArchive({ volid: a.volid, type: a.subtype === "lxc" ? "lxc" : "qemu" });
+      setNotice(`Restored as guest ${r.vmid}.`);
+      onChanged?.();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const remove = async (a) => {
+    if (!(await confirm({ title: "Delete backup", message: `Delete the archive from ${fmtTime(a.createdAt)} (${a.volid})? This can't be undone.`, confirmLabel: "Delete", tone: "danger" }))) return;
+    setBusy(a.volid); setError(""); setNotice("");
+    try {
+      await deletePveArchive(a.volid);
+      setNotice("Backup deleted.");
+      await load();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <div className="backup-sets" style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <h4 style={{ margin: 0 }}>Backups</h4>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={load} disabled={!!busy}>Refresh</button>
+      </div>
+      {error && <div className="login-error" style={{ marginBottom: 8 }}>{error}</div>}
+      {notice && <div className="set-notice" style={{ marginBottom: 8 }}>{notice}</div>}
+      {list == null ? <div className="empty">Loading…</div> : list.length === 0 ? <div className="empty">No backups of this guest on the node's backup storages.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="table table-dense">
+            <thead><tr><th>Taken</th><th>Size</th><th>Storage</th><th /></tr></thead>
+            <tbody>
+              {list.map((a) => (
+                <tr key={a.volid} title={a.notes || a.volid}>
+                  <td style={{ whiteSpace: "nowrap" }}>{fmtTime(a.createdAt)}{a.protected && <span className="badge badge-neutral" style={{ marginLeft: 6 }}>protected</span>}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{fmtSize(a.size)}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>{a.storage}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    {isAdmin && <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => restore(a)}>{busy === a.volid ? "Working…" : "Restore as new…"}</button>}
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy || a.protected} onClick={() => remove(a)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>To restore over this guest, use the Proxmox UI.</div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function BackupModal({ resource, onClose, onChanged }) {
@@ -400,6 +472,10 @@ export default function BackupModal({ resource, onClose, onChanged }) {
                 </div>
               </div>
             </form>
+          )}
+
+          {!isKvm && !loading && !error && (
+            <PveArchives type={type} vmid={vmid} isAdmin={isAdmin} confirm={confirm} onChanged={onChanged} />
           )}
 
           {isKvm && storages.length > 0 && (
