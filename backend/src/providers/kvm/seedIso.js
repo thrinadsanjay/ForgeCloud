@@ -20,6 +20,9 @@ export const DEFAULT_NETWORK_CONFIG = [
   '      name: "e*"',
   "    dhcp4: true",
   "    dhcp6: false",
+  // DHCP identity from the MAC, not from /etc/machine-id: a guest restored
+  // as a copy carries its source's machine-id and would get the same lease.
+  "    dhcp-identifier: mac",
   "",
 ].join("\n");
 
@@ -28,8 +31,12 @@ export function metaData({ instanceId, hostname }) {
   return `instance-id: ${instanceId}\nlocal-hostname: ${safeHost}\n`;
 }
 
-/** Minimal user-data when no richer cloud-config was supplied. */
-export function minimalUserData({ hostname }) {
+/**
+ * Minimal user-data when no richer cloud-config was supplied. freshMachineId:
+ * the disk is a copy of another guest (restored backup), so give it its own
+ * /etc/machine-id (used by systemd, journald and DHCP clients).
+ */
+export function minimalUserData({ hostname, freshMachineId = false }) {
   const safeHost = String(hostname || "guest").replace(/[^A-Za-z0-9.-]/g, "-").slice(0, 63);
   return [
     "#cloud-config",
@@ -39,6 +46,9 @@ export function minimalUserData({ hostname }) {
     "packages: [qemu-guest-agent]",
     "runcmd:",
     "  - [sh, -c, 'systemctl enable --now qemu-guest-agent || true']",
+    ...(freshMachineId
+      ? ["  - [sh, -c, 'rm -f /etc/machine-id /var/lib/dbus/machine-id && systemd-machine-id-setup && { [ -d /var/lib/dbus ] && ln -sf /etc/machine-id /var/lib/dbus/machine-id; true; }']"]
+      : []),
     "",
   ].join("\n");
 }

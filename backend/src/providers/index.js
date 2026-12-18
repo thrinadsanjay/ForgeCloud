@@ -1,7 +1,7 @@
 import * as pve from "./proxmox/proxmoxService.js";
 import * as kvm from "./kvm/kvmDriver.js";
 import { enabledKvmHosts } from "./kvm/kvmHostStore.js";
-import { isKvmRef, isKvmTemplateRef } from "./refs.js";
+import { isKvmRef, isKvmTemplateRef, parseKvmRef } from "./refs.js";
 
 export { kvmVmTemplates } from "./kvm/kvmTemplates.js";
 
@@ -32,7 +32,12 @@ export function providerName(id) {
 }
 
 export function capabilitiesFor(id) {
-  return providerName(id) === "kvm" ? kvm.capabilities : PROXMOX_CAPABILITIES;
+  if (!isKvmRef(id)) return PROXMOX_CAPABILITIES;
+  try {
+    return kvm.capabilitiesForHost(parseKvmRef(id).hostId);
+  } catch {
+    return kvm.capabilities;
+  }
 }
 
 /**

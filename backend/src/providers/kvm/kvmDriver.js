@@ -19,13 +19,19 @@ export const capabilities = Object.freeze({
   containers: false,
   snapshots: true,
   snapshotRam: true,
-  backups: false, // roadmap Phase 2
+  backups: false, // per host: see capabilitiesForHost
   resize: true,
   attachDisk: true,
   console: "vnc",
   tags: true,
   cloudInit: true,
 });
+
+/** Capabilities of guests on one host: backups need a backup directory. */
+export function capabilitiesForHost(hostId) {
+  const host = getKvmHost(hostId);
+  return { ...capabilities, backups: !!host?.backupDir };
+}
 
 function unsupported(what) {
   return Object.assign(new Error(`${what} is not supported on KVM hosts`), { status: 400 });
@@ -458,7 +464,7 @@ export async function startVm({ vmid }) {
   const meta = await readMeta(host, uuid);
   // Cloud images need a seed to set the hostname and bring up the NIC.
   if (!meta.seed && meta.template_src) {
-    await attachSeed(host, uuid, minimalUserData({ hostname: meta.hostname }));
+    await attachSeed(host, uuid, minimalUserData({ hostname: meta.hostname, freshMachineId: !!meta.restored_from }));
   }
   await virsh(host, ["start", uuid]).catch(ignore(/already active|already running/i));
 }
@@ -654,7 +660,7 @@ export async function listNetworks(host) {
 // Pre-flight checklist. Constant script; $1 uri, $2 storage pool, $3 template
 // pool, $4 network (all validated against LIBVIRT_NAME_RE when saved).
 const HOST_CHECK_SCRIPT = String.raw`
-uri="$1"; sp="$2"; tp="$3"; net="$4"
+uri="$1"; sp="$2"; tp="$3"; net="$4"; bd="$5"
 ok() { echo "CHECK|$1|ok|$2"; }; warn() { echo "CHECK|$1|warn|$2"; }; fail() { echo "CHECK|$1|fail|$2"; }
 if command -v virsh >/dev/null 2>&1; then
   v=$(virsh -q -c "$uri" version --daemon 2>&1) && ok libvirt "$(echo "$v" | grep -i 'library' | head -1)" || fail libvirt "virsh cannot reach $uri: $(echo "$v" | tail -1)"
@@ -670,11 +676,16 @@ case "$net" in
   bridge:*) b=$(printf %s "$net" | sed 's/^bridge://'); [ -d "/sys/class/net/$b/bridge" ] && ok network "bridge $b present" || fail network "bridge $b not found";;
   *) n=$(virsh -q -c "$uri" net-info "$net" 2>&1) && (echo "$n" | grep -q 'Active:.*yes' && ok network "network $net is active" || warn network "network $net is inactive (virsh net-start $net)") || fail network "network $net not found";;
 esac
+if [ -z "$bd" ]; then warn backup-dir "no backup directory set: KVM backups are off for this host"
+elif [ -d "$bd" ] && [ -w "$bd" ]; then ok backup-dir "$bd writable, $(df -h "$bd" 2>/dev/null | awk 'NR==2{print $4}') free"
+elif [ -d "$bd" ]; then fail backup-dir "$bd is not writable by $(id -un)"
+else warn backup-dir "$bd does not exist yet (created on the first backup)"; fi
+virsh -c "$uri" backup-begin --help >/dev/null 2>&1 && ok live-backup "virsh backup-begin available (live backups without downtime)" || warn live-backup "this libvirt has no backup-begin: running guests are backed up in suspend mode"
 id -nG 2>/dev/null | grep -qw libvirt && ok permissions "$(id -un) is in the libvirt group" || { [ "$(id -u)" = 0 ] && ok permissions "connected as root" || warn permissions "$(id -un) is not in the libvirt group"; }
 `;
 
 export async function hostCheck(host) {
-  const { stdout } = await exec(host, ["sh", "-c", HOST_CHECK_SCRIPT, "sh", host.libvirtUri, host.storagePool, host.templatePool, host.network], { check: false, timeoutMs: 60_000 });
+  const { stdout } = await exec(host, ["sh", "-c", HOST_CHECK_SCRIPT, "sh", host.libvirtUri, host.storagePool, host.templatePool, host.network, host.backupDir || ""], { check: false, timeoutMs: 60_000 });
   return stdout.split("\n").filter((l) => l.startsWith("CHECK|")).map((l) => {
     const [, id, status, ...rest] = l.split("|");
     return { id, status, detail: rest.join("|") };
@@ -692,3 +703,18 @@ export async function rebootContainer() { throw unsupported("Containers"); }
 export async function deleteContainer() { throw unsupported("Containers"); }
 export async function editContainer() { throw unsupported("Containers"); }
 export async function getContainerIp() { return null; }
+
+// --- internals shared with kvmBackup.js ---------------------------------------------------
+
+export {
+  ctx as kvmContext,
+  hostOrThrow as kvmHostOrThrow,
+  readMeta,
+  writeMeta,
+  domState,
+  domStats,
+  sanitizeDomName,
+  waitForState,
+  ignore as ignoreError,
+  SEED_TARGETS,
+};

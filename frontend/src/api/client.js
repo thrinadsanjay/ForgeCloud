@@ -307,6 +307,13 @@ export const deleteBackupConfig = (type, vmid) =>
   api.delete(`/resources/${type}/${vmid}/backup`).then((r) => r.data);
 export const runBackupNow = (type, vmid, cfg) =>
   api.post(`/resources/${type}/${vmid}/backup/run`, cfg).then((r) => r.data);
+// Backup sets (KVM): list, delete, restore as a new guest or over this one.
+export const listBackupSets = (type, vmid) =>
+  api.get(`/resources/${type}/${vmid}/backups`).then((r) => r.data);
+export const deleteBackupSet = (type, vmid, id) =>
+  api.delete(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}`).then((r) => r.data);
+export const restoreBackupSet = (type, vmid, id, body) =>
+  api.post(`/resources/${type}/${vmid}/backups/${encodeURIComponent(id)}/restore`, body, { timeout: 30 * 60 * 1000 }).then((r) => r.data);
 
 // --- Tags ---
 export const setResourceTags = (type, vmid, tags) =>
