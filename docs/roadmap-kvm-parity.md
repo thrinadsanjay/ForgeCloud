@@ -40,6 +40,7 @@ Any Linux machine with KVM and libvirt works: Debian/Ubuntu, RHEL/Rocky/Alma, Fe
 apt install qemu-system-x86 qemu-utils libvirt-daemon-system cloud-image-utils
 # RHEL family
 dnf install qemu-kvm qemu-img libvirt cloud-utils && systemctl enable --now libvirtd
+# qemu-nbd (for offline migration) comes with qemu-utils / qemu-img
 # Optional, for file-level restore from backups
 apt install libguestfs-tools      # or: dnf install guestfs-tools
 ```
@@ -200,6 +201,52 @@ apt install libguestfs-tools      # or: dnf install guestfs-tools
   * The page refreshes its view every 15 seconds at most; **Refresh** asks every host and
     bucket again.
 
+## Moving guests between KVM hosts (Phase 3)
+
+Admins use **Migrate to another host** in a KVM guest's row menu. The dialog checks the move
+first and lists what stands in the way: snapshots, UEFI, a CD-ROM with media, a name or file that
+already exists on the target, or too little free space in the target pool. It also names what
+will change.
+
+* **Live** (running guests, no downtime). The source host's libvirt migrates the guest
+  peer-to-peer and copies its disks while it runs (`virsh migrate --live --p2p
+  --copy-storage-all`).
+  * The hosts never get SSH keys or other credentials for each other. Nexus Forge already has
+    an SSH connection to each, so it forwards a private unix socket on the source host to the
+    target's libvirt socket, and libvirt's control connection goes through that tunnel.
+  * Memory and disk data go straight from QEMU to QEMU. **The source host must reach the target's
+    address on TCP 49152-49215** (libvirt's migration ports); open them between your KVM hosts.
+  * Busy guests are throttled until the copy converges (`--auto-converge`). A migration that
+    moves no data for 5 minutes is aborted, and the guest keeps running on the source.
+* **Offline** (stopped guests, or running guests that are shut down, moved and started again).
+  * Each disk is copied with `qemu-img convert` into a `qemu-nbd` export of a new volume on the
+    target, through the same kind of tunnel. So it also works when the hosts cannot reach each
+    other.
+  * Linked clones are flattened, so the target needs no copy of the template. Zero clusters are
+    not sent, and thin disks stay thin.
+* **What moves.** The guest keeps its UUID, name, MAC address, size and tags. Its disks and its
+  cloud-init seed are copied into the target's storage pool, and its NICs join the target's
+  network or bridge.
+  * Its id in Nexus Forge (`kvm:<host>:<uuid>`) changes, so ownership, expiry and the backup
+    schedule move to the new id.
+  * With **Move its backups too** (the default), the guest's backup sets, incremental chains
+    included, are copied to the target's backup directory and removed from the source.
+  * The old disks on the source are deleted once the guest runs on the target.
+* **What doesn't move.**
+  * Snapshots: delete them first. libvirt cannot move internal snapshots.
+  * Incremental-backup bitmaps: the next backup is a full one.
+  * Off-site copies stay in the source host's target; new ones go to the target host's.
+* **Failures.** Until the guest runs on the target, a failure leaves it where it was and removes
+  what was created on the target. A guest that was shut down for an offline move is started
+  again. The owner and the admins are notified either way, and every migration is in the
+  audit log.
+* **Requirements.** Both hosts use a local libvirt URI (`qemu:///system` or `qemu:///session`) and
+  `qemu-nbd` (in `qemu-utils` / `qemu-img`). sshd must allow stream-local forwarding, which is on
+  by default (`AllowStreamLocalForwarding`). As with offline backups, the SSH user must be able to
+  read and write the pool's disk files (root, or the owner of a session URI's files).
+* **Not yet.** Shared storage (migrating without copying the disks), UEFI guests, and moving
+  between providers.
+
 ### Known limits of Phase 1
 
 * The template you pick decides the host; there is no automatic placement across KVM hosts yet.
@@ -225,8 +272,10 @@ Still to do:
   archives (today that is Proxmox Backup Server's job).
 
 ### Phase 3: mobility
-* Live and offline migration between KVM hosts (`virsh migrate --live --persistent
-  --copy-storage-inc`, or shared storage).
+Done: live and offline migration between KVM hosts, with no credentials between the hosts (see
+"Moving guests between KVM hosts" above).
+Still to do:
+* Migration without copying disks for hosts on shared storage, and of UEFI guests.
 * Host maintenance mode that evacuates guests.
 * Placement: pick the host by free RAM/CPU, team tags and anti-affinity when the template image
   exists on several hosts (template replication between hosts).
