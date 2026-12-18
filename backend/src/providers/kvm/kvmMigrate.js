@@ -182,6 +182,7 @@ async function inspect(vmid, targetHostId, mode) {
   const blockers = [];
   const warnings = [];
   if (dst.id === src.id) blockers.push("The guest is already on this host.");
+  if (dst.maintenance) blockers.push(`${dst.name} is in maintenance mode and takes no guests.`);
   for (const h of [src, dst]) {
     if (!LOCAL_URI_RE.test(h.libvirtUri || "qemu:///system")) blockers.push(`${h.name} uses libvirt URI ${h.libvirtUri}; migration needs qemu:///system or qemu:///session.`);
   }

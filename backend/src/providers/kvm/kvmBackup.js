@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import path from "path";
 import { exec, writeFile, openReadStream, writeStream, watchIdle } from "./sshExec.js";
-import { getKvmHost, enabledKvmHosts } from "./kvmHostStore.js";
+import { getKvmHost, enabledKvmHosts, assertPlaceable } from "./kvmHostStore.js";
 import { getBackupTarget } from "../../services/backupTargetStore.js";
 import { buildDomainXml, buildVolumeXml, xmlEscape } from "./domainXml.js";
 import {
@@ -835,6 +835,7 @@ export async function restoreBackup({ vmid, id, target = "new", hostname, start 
   if (!["new", "replace"].includes(target)) throw badRequest('target must be "new" or "replace"');
   // Before any download: an in-place restore needs the guest stopped.
   if (target === "replace" && (await domState(host, uuid)) !== "stopped") throw badRequest("Stop the guest before restoring a backup over it", 409);
+  if (target === "new") assertPlaceable(host);
   const entry = claim(uuid, "restore");
   try {
     return await enqueue(host.id, async () => {
@@ -963,6 +964,7 @@ export async function restoreFromSource({ source, uuid, id, targetHostId, hostna
   const src = sourceOf(source);
   const dst = getKvmHost(String(targetHostId || ""));
   if (!dst) throw badRequest("Target KVM host not found", 404);
+  assertPlaceable(dst);
   requireBackupDir(dst);
   const entry = claim(uuid, "restore");
   try {

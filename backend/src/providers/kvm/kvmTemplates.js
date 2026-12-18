@@ -1,10 +1,13 @@
-import { enabledKvmHosts } from "./kvmHostStore.js";
+import { placeableKvmHosts } from "./kvmHostStore.js";
 import { kvmTemplateRef } from "../refs.js";
 
-/** VM templates offered by KVM hosts (volumes an admin named in Admin → KVM hosts). */
+/**
+ * VM templates offered by KVM hosts (volumes an admin named in Admin → KVM
+ * hosts). Hosts in maintenance mode offer none: they take no new guests.
+ */
 export function kvmVmTemplates() {
   const out = [];
-  for (const host of enabledKvmHosts()) {
+  for (const host of placeableKvmHosts()) {
     for (const [volume, meta] of Object.entries(host.templates || {})) {
       if (!meta?.osName) continue;
       let id;

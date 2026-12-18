@@ -54,9 +54,9 @@ router.post("/resources/vm/:vmid/migrate", ...admin, async (req, res) => {
       moveBackups: body.moveBackups !== false,
       start: typeof body.start === "boolean" ? body.start : null,
     };
-    const r = await startKvmMigration(id, opts, req.user);
+    const { ok, to } = await startKvmMigration(id, opts, req.user);
     logAudit({ actor: req.user, action: "vm.migrate.start", target: resourceLabel(id), status: "success", detail: opts });
-    res.status(202).json(r);
+    res.status(202).json({ ok, to });
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message });
   }
