@@ -51,9 +51,10 @@ services:
       NODE_ENV: production
       PORT: "4100"
       DATABASE_URL: postgresql://nexus:${DB_PASSWORD:-changeme}@db:5432/nexus_forge
-      # --- Set these for a real deployment (or configure via Settings UI) ---
-      # JWT_SECRET: "change-me-to-a-long-random-string"
-      # NEXUS_FORGE_ADMIN_PASSWORD: "set-a-strong-first-run-admin-password"
+      # Required: the backend refuses to start in production without them.
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -hex 32)}
+      NEXUS_FORGE_ADMIN_PASSWORD: ${NEXUS_FORGE_ADMIN_PASSWORD:?set NEXUS_FORGE_ADMIN_PASSWORD in .env (first admin account)}
+      # --- Optional (or configure via Settings UI) ---
       # PROXMOX_HOST: "10.0.0.10"
       # PROXMOX_PORT: "8006"
       # PROXMOX_NODE: "pve"

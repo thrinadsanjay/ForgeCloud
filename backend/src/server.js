@@ -47,6 +47,11 @@ app.use(express.json());
 
 app.use("/api", authRoutes);
 app.use("/api", backupFileRoutes); // one-time download tickets, no bearer token
+// Inbound ServiceNow / n8n callbacks authenticate with their own shared secret
+// or HMAC, not a bearer token. Mount them before the routers that apply
+// requireAuth to all of /api (api.js, chat.js, resources.js, ...), which would
+// otherwise answer 401 before the webhook check runs.
+app.use("/api/integrations", integrationRoutes);
 app.use("/api", apiRoutes);
 app.use("/api", chatRoutes);
 app.use("/api", userRoutes);
@@ -66,7 +71,6 @@ app.use("/api", kvmMigrationRoutes);
 app.use("/api", usageRoutes);
 app.use("/api", notificationRoutes);
 app.use("/api", adminRoutes);
-app.use("/api/integrations", integrationRoutes);
 
 app.get("/health", (req, res) => res.json({ ok: true, product: PRODUCT_NAME }));
 

@@ -1,4 +1,5 @@
 import { connectDb } from "./db/client.js";
+import { initAuth } from "./services/authService.js";
 import { syncSchema } from "./db/schemaSync.js";
 import { runPreSchemaMigrations } from "./db/preSchemaMigrations.js";
 import { hydrateSettings, applyToEnv, hydrateCostRates } from "./services/settingsStore.js";
@@ -29,6 +30,7 @@ export async function bootstrap() {
   if (!process.env.DATABASE_URL) {
     throw new Error("DATABASE_URL is required. Set it in backend/.env or docker-compose environment.");
   }
+  initAuth(); // refuses a missing or placeholder JWT_SECRET in production
   await connectDb();
   await runPreSchemaMigrations();
   syncSchema();
