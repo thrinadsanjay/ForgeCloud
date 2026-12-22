@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { exec } from "./sshExec.js";
-import { getKvmHost, enabledKvmHosts } from "./kvmHostStore.js";
+import { getKvmHost, enabledKvmHosts, assertPlaceable } from "./kvmHostStore.js";
 import { buildDomainXml, buildVolumeXml, metadataXml, parseMetadata, META_NS, META_KEY } from "./domainXml.js";
 import { uploadSeed, metaData, minimalUserData, ensureGuestAgent } from "./seedIso.js";
 import { kvmRef, parseKvmRef, parseKvmTemplateRef } from "../refs.js";
@@ -259,7 +259,7 @@ function sanitizeDomName(hostname) {
 /** Proxmox-contract name: the next id for a guest cloned from templateVmid. */
 export async function getNextVmid({ templateVmid } = {}) {
   const { hostId } = parseKvmTemplateRef(templateVmid);
-  hostOrThrow(hostId);
+  assertPlaceable(hostOrThrow(hostId));
   return kvmRef(hostId, crypto.randomUUID());
 }
 

@@ -13,11 +13,13 @@ import {
 } from "../providers/kvm/kvmHostStore.js";
 import * as kvm from "../providers/kvm/kvmDriver.js";
 import { probeFingerprint, disconnect, HostKeyMismatchError } from "../providers/kvm/sshExec.js";
+import { planEvacuation, startEvacuation, evacuationStatus, stopEvacuation } from "../services/kvmEvacuation.js";
 
 // Admin → KVM hosts: register libvirt hosts, pin their SSH host key, run the
 // pre-flight check and name the base images offered as VM templates.
 
 const router = Router();
+const CONNECTION_FIELDS = ["address", "port", "sshUser", "sshPrivateKey", "hostKeySha256", "libvirtUri"];
 router.use("/admin/kvm-hosts", requireAuth, requireAdmin);
 
 function fail(res, err) {
@@ -34,7 +36,7 @@ function hostOr404(req, res) {
 }
 
 router.get("/admin/kvm-hosts", (_req, res) => {
-  res.json(listKvmHosts().map(sanitizeKvmHost));
+  res.json(listKvmHosts().map((h) => ({ ...sanitizeKvmHost(h), evacuation: evacuationStatus(h.id)?.state || null })));
 });
 
 router.post("/admin/kvm-hosts", (req, res) => {
@@ -47,9 +49,20 @@ router.post("/admin/kvm-hosts", (req, res) => {
 
 router.put("/admin/kvm-hosts/:id", (req, res) => {
   try {
+    const cur = getKvmHost(req.params.id);
+    const prev = cur ? { ...cur } : null; // updateKvmHost changes the record in place
+    const before = prev?.maintenance;
+    if (prev && req.body?.maintenance === false && evacuationStatus(prev.id)?.state === "running") {
+      return res.status(409).json({ error: "This host is being evacuated. Stop the evacuation before ending maintenance mode." });
+    }
     const host = updateKvmHost(req.params.id, req.body || {});
-    disconnect(host.id);
+    // Only reconnect when how we connect changed: a running migration or
+    // backup uses the pooled connection.
+    if (!prev || CONNECTION_FIELDS.some((k) => prev[k] !== host[k])) disconnect(host.id);
     logAudit({ actor: req.user, action: "kvm.host.update", target: host.name, status: "success" });
+    if (before !== undefined && before !== host.maintenance) {
+      logAudit({ actor: req.user, action: host.maintenance ? "kvm.host.maintenance.on" : "kvm.host.maintenance.off", target: host.name, status: "success" });
+    }
     res.json(sanitizeKvmHost(host));
   } catch (err) { fail(res, err); }
 });
@@ -57,6 +70,9 @@ router.put("/admin/kvm-hosts/:id", (req, res) => {
 router.delete("/admin/kvm-hosts/:id", (req, res) => {
   const host = hostOr404(req, res);
   if (!host) return;
+  if (evacuationStatus(host.id)?.state === "running") {
+    return res.status(409).json({ error: "This host is being evacuated. Stop the evacuation first." });
+  }
   disconnect(host.id);
   deleteKvmHost(host.id);
   logAudit({ actor: req.user, action: "kvm.host.delete", target: host.name, status: "success" });
@@ -134,6 +150,40 @@ router.put("/admin/kvm-hosts/:id/templates/:volume", (req, res) => {
     const host = setTemplateMeta(req.params.id, req.params.volume, req.body || {});
     logAudit({ actor: req.user, action: "kvm.template.set", target: `${host.name}/${req.params.volume}`, status: "success", detail: req.body || {} });
     res.json(sanitizeKvmHost(host));
+  } catch (err) { fail(res, err); }
+});
+
+// --- Maintenance: move every guest off a host ---
+
+router.get("/admin/kvm-hosts/:id/evacuation/plan", async (req, res) => {
+  const host = hostOr404(req, res);
+  if (!host) return;
+  try {
+    res.json(await planEvacuation(host.id, { targetHostId: String(req.query.target || "") }));
+  } catch (err) { fail(res, err); }
+});
+
+router.get("/admin/kvm-hosts/:id/evacuation", (req, res) => {
+  const host = hostOr404(req, res);
+  if (!host) return;
+  res.json({ evacuation: evacuationStatus(host.id) });
+});
+
+router.post("/admin/kvm-hosts/:id/evacuate", async (req, res) => {
+  const host = hostOr404(req, res);
+  if (!host) return;
+  try {
+    res.status(202).json({ evacuation: await startEvacuation(host.id, { targetHostId: String(req.body?.targetHostId || "") }, req.user) });
+  } catch (err) { fail(res, err); }
+});
+
+router.post("/admin/kvm-hosts/:id/evacuation/stop", (req, res) => {
+  const host = hostOr404(req, res);
+  if (!host) return;
+  try {
+    const evacuation = stopEvacuation(host.id);
+    logAudit({ actor: req.user, action: "kvm.host.evacuate.stop", target: host.name, status: "success" });
+    res.json({ evacuation });
   } catch (err) { fail(res, err); }
 });
 

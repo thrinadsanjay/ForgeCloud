@@ -247,6 +247,31 @@ will change.
 * **Not yet.** Shared storage (migrating without copying the disks), UEFI guests, and moving
   between providers.
 
+### Maintenance mode and evacuation
+
+Before patching or rebooting a KVM host, put it in **maintenance mode** with the
+**Maintenance** button on Admin › KVM hosts (or the toggle in its edit form).
+
+* A host in maintenance takes **no new guests, restores or migrations**. Its templates disappear
+  from the catalog, and restoring or migrating onto it is refused with a clear message. The
+  guests already there keep running.
+* **Evacuate…** then moves every guest off the host, one at a time, together with its backups.
+  Running guests move live and keep running; stopped guests are copied and stay stopped.
+* Pick a target host, or leave it on **Automatic**: each guest goes to the enabled host, not in
+  maintenance, with the most free memory that still fits it. The dialog first shows a plan with
+  each guest, how it moves, where to, and anything that blocks it. A blocked guest (snapshots,
+  UEFI, too little room) is skipped, and the others still move.
+* Each guest is checked again just before it moves, because free memory and power state change
+  while the host empties. Progress shows per guest. **Stop** lets the guest that is moving
+  finish and skips the rest.
+* While an evacuation runs, maintenance mode cannot be ended and the host cannot be removed.
+  Editing the host does not interrupt it, unless you change how Nexus Forge connects to it.
+* At the end the admins get one notification with the result, rather than one per guest. The
+  guests' owners hear about their own guest as usual. Start, stop and finish are in the audit
+  log (`kvm.host.evacuate*`), and so is switching maintenance on and off
+  (`kvm.host.maintenance.on/off`).
+* **End maintenance** returns the host to placement. Guests do not move back on their own.
+
 ### Known limits of Phase 1
 
 * The template you pick decides the host; there is no automatic placement across KVM hosts yet.
@@ -273,10 +298,12 @@ Still to do:
 
 ### Phase 3: mobility
 Done: live and offline migration between KVM hosts, with no credentials between the hosts (see
-"Moving guests between KVM hosts" above).
+"Moving guests between KVM hosts" above), and host maintenance mode with evacuation (see
+"Maintenance mode and evacuation").
 Still to do:
 * Migration without copying disks for hosts on shared storage, and of UEFI guests.
-* Host maintenance mode that evacuates guests.
+* Evacuation state is kept in memory: a backend restart while one runs leaves the move in
+  progress to finish or fail on its own, and the rest is not resumed.
 * Placement: pick the host by free RAM/CPU, team tags and anti-affinity when the template image
   exists on several hosts (template replication between hosts).
 * Cross-provider import: Proxmox → KVM and back through `qemu-img convert`.

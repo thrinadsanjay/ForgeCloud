@@ -33,6 +33,7 @@ function rowToHost(row) {
     offsiteTargetId: row.offsiteTargetId || "",
     templates: row.templates && typeof row.templates === "object" ? row.templates : {},
     enabled: row.enabled !== false,
+    maintenance: !!row.maintenance,
     createdAt: row.createdAt?.toISOString?.() || row.createdAt,
     updatedAt: row.updatedAt?.toISOString?.() || row.updatedAt,
   };
@@ -60,6 +61,7 @@ function persist(host) {
     offsiteTargetId: host.offsiteTargetId || "",
     templates: host.templates || {},
     enabled: host.enabled !== false,
+    maintenance: !!host.maintenance,
   };
   fireAndForget(
     prisma.kvmHost.upsert({
@@ -84,6 +86,19 @@ export function listKvmHosts() {
 
 export function enabledKvmHosts() {
   return listKvmHosts().filter((h) => h.enabled);
+}
+
+/** Hosts that take new guests, restores and migrations: enabled and not in maintenance. */
+export function placeableKvmHosts() {
+  return enabledKvmHosts().filter((h) => !h.maintenance);
+}
+
+/** Refuse new guests on a host in maintenance mode. */
+export function assertPlaceable(host) {
+  if (host?.maintenance) {
+    throw Object.assign(new Error(`KVM host "${host.name}" is in maintenance mode and takes no new guests`), { status: 409 });
+  }
+  return host;
 }
 
 /** Full record including the private key: for server-side use only. */
@@ -154,6 +169,7 @@ function validate(input, { partial = false } = {}) {
     out.backupDir = dir;
   }
   if (has("enabled")) out.enabled = input.enabled !== false;
+  if (has("maintenance")) out.maintenance = input.maintenance === true;
   return out;
 }
 
@@ -174,6 +190,7 @@ export function createKvmHost(input) {
     offsiteTargetId: "",
     templates: {},
     enabled: true,
+    maintenance: false,
     createdAt: now,
     updatedAt: now,
     ...v,

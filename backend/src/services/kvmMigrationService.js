@@ -25,18 +25,21 @@ export function migrationStatus(vmid) {
   };
 }
 
-function notify(vmid, payload) {
-  notifyAdmins(payload);
+// Owners always hear about their guest; admins not per guest during an
+// evacuation (`quiet`), which sends them one summary instead.
+function notify(vmid, payload, { admins = true } = {}) {
+  if (admins) notifyAdmins(payload);
   const owner = getOwner(vmid);
   if (owner?.username) notifyUser(owner.username, payload);
 }
 
 /**
  * Start a migration. Resolves once the pre-checks passed and the guest is
- * claimed (the move then runs in the background); rejects with the reason
- * when it cannot start.
+ * claimed, with { ok, to, done }: the move runs in the background and `done`
+ * settles with its result record ({ status: "ok" | "failed", ... }). Rejects
+ * with the reason when it cannot start.
  */
-export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups = true, start = null }, actor) {
+export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups = true, start = null, quiet = false }, actor) {
   const key = String(vmid);
   const cur = activity(key);
   if (cur) {
@@ -46,6 +49,8 @@ export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups
   const startedAt = new Date().toISOString();
   return new Promise((resolve, reject) => {
     let claimed = false;
+    let finish;
+    const done = new Promise((r) => { finish = r; });
     migrateGuest({
       vmid: key,
       targetHostId,
@@ -55,7 +60,7 @@ export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups
       onState: (entry) => {
         if (claimed) return;
         claimed = true;
-        resolve({ ok: true, to: entry.to });
+        resolve({ ok: true, to: entry.to, done });
       },
     }).then(
       (r) => {
@@ -65,6 +70,7 @@ export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups
         const rec = { status: "ok", at: new Date().toISOString(), startedAt, ...r, error: "" };
         results.set(r.fromVmid, rec);
         results.set(r.vmid, rec);
+        finish(rec);
         logAudit({ actor: who, action: "vm.migrate", target: resourceLabel(r.vmid), status: "success", detail: { from: r.from, to: r.host, mode: r.mode, fromVmid: r.fromVmid, backups: r.backups, notes: r.notes } });
         notify(r.vmid, {
           type: r.notes.length ? "warning" : "success",
@@ -72,12 +78,13 @@ export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups
           message: `${r.name} was migrated ${r.mode === "live" ? "live" : "offline"} from ${r.from} to ${r.host}.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`,
           link: "/resources",
           meta: { vmid: r.vmid, category: "operations" },
-        });
+        }, { admins: !quiet });
       },
       (err) => {
         if (!claimed) return reject(err);
         const rec = { status: "failed", at: new Date().toISOString(), startedAt, error: err.message, vmid: key };
         results.set(key, rec);
+        finish(rec);
         logAudit({ actor: who, action: "vm.migrate", target: resourceLabel(key), status: "failure", detail: { targetHostId, mode, error: err.message } });
         notify(key, {
           type: "error",
@@ -85,7 +92,7 @@ export function startKvmMigration(vmid, { targetHostId, mode = null, moveBackups
           message: `${err.message} The guest stayed where it was.`,
           link: "/resources",
           meta: { vmid: key, category: "operations" },
-        });
+        }, { admins: !quiet });
       },
     );
   });
