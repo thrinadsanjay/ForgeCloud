@@ -1,8 +1,49 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import axios from "axios";
 
-const JWT_SECRET = process.env.JWT_SECRET || "dev-insecure-secret-change-me";
 const JWT_EXPIRY = process.env.JWT_EXPIRY || "8h";
+
+// Values that appear in examples or older builds. Anyone could sign an admin
+// token with them, so production refuses them like a missing secret.
+const PLACEHOLDER_SECRETS = new Set([
+  "dev-insecure-secret-change-me",
+  "change-me-to-a-long-random-string",
+  "changeme",
+  "change-me",
+  "secret",
+]);
+
+/**
+ * Decide the session signing key. Production needs JWT_SECRET; elsewhere a
+ * missing one becomes a random per-process key (sign-ins end on restart),
+ * never a fixed value that anyone could sign with.
+ */
+export function resolveJwtSecret(env = process.env, log = console) {
+  const production = env.NODE_ENV === "production";
+  const value = String(env.JWT_SECRET || "").trim();
+  if (value && !PLACEHOLDER_SECRETS.has(value.toLowerCase())) {
+    if (value.length < 32) log.warn("[auth] JWT_SECRET is shorter than 32 characters; use a long random value (openssl rand -hex 32).");
+    return value;
+  }
+  if (production) {
+    throw new Error(
+      value
+        ? "JWT_SECRET is set to a placeholder value. Set a long random value (openssl rand -hex 32)."
+        : "JWT_SECRET is not set. Set a long random value (openssl rand -hex 32) in .env or the container environment.",
+    );
+  }
+  log.warn("[auth] JWT_SECRET is not set: using a random key for this process. Sign-ins end when the backend restarts.");
+  return crypto.randomBytes(32).toString("hex");
+}
+
+let JWT_SECRET = null;
+
+/** Resolve the signing key once; bootstrap calls this first so a bad setup fails at start. */
+export function initAuth() {
+  if (!JWT_SECRET) JWT_SECRET = resolveJwtSecret();
+  return JWT_SECRET;
+}
 
 export function issueToken(user) {
   return jwt.sign(
@@ -13,13 +54,13 @@ export function issueToken(user) {
       role: user.role,
       source: user.source,
     },
-    JWT_SECRET,
+    initAuth(),
     { expiresIn: JWT_EXPIRY }
   );
 }
 
 export function verifyToken(token) {
-  return jwt.verify(token, JWT_SECRET);
+  return jwt.verify(token, initAuth());
 }
 
 // --- Generic OpenID Connect (OIDC) ---
