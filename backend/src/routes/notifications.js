@@ -16,7 +16,7 @@ router.use(requireAuth);
 // GET /notifications/inbox — caller's notifications (own + role), newest first.
 // ?category=action|update|all  ?limit=50
 router.get("/notifications/inbox", (req, res) => {
-  pruneExpired({ persist: true });
+  pruneExpired();
   const category = String(req.query.category || "all").toLowerCase();
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const cat = ["action", "update", "all"].includes(category) ? category : "all";

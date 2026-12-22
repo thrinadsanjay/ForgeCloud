@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { prisma, fireAndForget } from "../db/client.js";
+import { prisma, describeDbError } from "../db/client.js";
 
 const MAX_NOTIFICATIONS = 500;
 
@@ -32,7 +32,9 @@ let notifications = [];
 export async function hydrateNotifications() {
   const rows = await prisma.notification.findMany({ orderBy: { createdAt: "desc" }, take: MAX_NOTIFICATIONS });
   notifications = rows.map(rowToNote);
-  pruneExpired({ persist: true });
+  // Rows past the cap (or left by older builds) are not kept in memory.
+  await prisma.notification.deleteMany({ where: { id: { notIn: notifications.map((n) => n.id) } } });
+  pruneExpired();
 }
 
 function rowToNote(row) {
@@ -52,34 +54,59 @@ function rowToNote(row) {
   };
 }
 
-function persistAll() {
-  pruneExpired({ persist: false });
-  const trimmed = notifications
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .slice(0, MAX_NOTIFICATIONS);
-  notifications = trimmed;
-  fireAndForget(
-    prisma.$transaction([
-      prisma.notification.deleteMany(),
-      ...trimmed.map((n) =>
-        prisma.notification.create({
-          data: {
-            id: n.id,
-            recipient: n.recipient,
-            role: n.role,
-            type: n.type,
-            title: n.title,
-            message: n.message,
-            link: n.link,
-            meta: n.meta || {},
-            read: n.read,
-            createdAt: new Date(n.createdAt),
-          },
-        })
-      ),
-    ]),
-    "notifications"
-  );
+// Writes go one at a time, in order: a note is created before it is marked
+// read, and two quick changes never race each other. Each write touches only
+// the rows that changed.
+let writes = Promise.resolve();
+
+function enqueue(label, fn) {
+  writes = writes.then(fn).catch((err) => {
+    console.error(`[db] notifications ${label} failed: ${describeDbError(err)}`);
+  });
+  return writes;
+}
+
+/** Resolves once every queued write has been applied (tests, shutdown). */
+export function flushNotificationWrites() {
+  return writes;
+}
+
+function toRow(n) {
+  return {
+    recipient: n.recipient,
+    role: n.role,
+    type: n.type,
+    title: n.title,
+    message: n.message,
+    link: n.link,
+    meta: n.meta || {},
+    read: n.read,
+    createdAt: new Date(n.createdAt),
+  };
+}
+
+function saveNote(n) {
+  const data = toRow(n);
+  enqueue("save", () => prisma.notification.upsert({ where: { id: n.id }, create: { id: n.id, ...data }, update: data }));
+}
+
+function deleteNotes(ids) {
+  if (!ids.length) return;
+  enqueue("delete", () => prisma.notification.deleteMany({ where: { id: { in: ids } } }));
+}
+
+function markReadInDb(ids) {
+  if (!ids.length) return;
+  enqueue("mark read", () => prisma.notification.updateMany({ where: { id: { in: ids } }, data: { read: true } }));
+}
+
+/** Drop expired notes and the oldest past the cap, in memory and in the database. */
+function trim() {
+  pruneExpired();
+  if (notifications.length <= MAX_NOTIFICATIONS) return;
+  notifications.sort(sortNewest);
+  const dropped = notifications.splice(MAX_NOTIFICATIONS);
+  deleteNotes(dropped.map((n) => n.id));
 }
 
 export function normalizeLevel(level) {
@@ -120,11 +147,14 @@ function isExpired(n, now = Date.now()) {
   return false;
 }
 
-export function pruneExpired({ persist = true } = {}) {
-  const before = notifications.length;
-  notifications = notifications.filter((n) => !isExpired(n));
-  if (persist && notifications.length !== before) persistAll();
-  return before - notifications.length;
+export function pruneExpired() {
+  const now = Date.now();
+  const expired = notifications.filter((n) => isExpired(n, now));
+  if (!expired.length) return 0;
+  const gone = new Set(expired.map((n) => n.id));
+  notifications = notifications.filter((n) => !gone.has(n.id));
+  deleteNotes([...gone]);
+  return expired.length;
 }
 
 export function addNotification({
@@ -153,7 +183,8 @@ export function addNotification({
     createdAt: new Date().toISOString(),
   };
   notifications.push(note);
-  persistAll();
+  saveNote(note);
+  trim();
   return note;
 }
 
@@ -233,7 +264,8 @@ export function upsertDigest({
     note.createdAt = new Date().toISOString();
   }
 
-  persistAll();
+  saveNote(note);
+  trim();
   return note;
 }
 
@@ -262,7 +294,7 @@ function sortNewest(a, b) {
 }
 
 export function listForUser(user, { limit = 50, category = null } = {}) {
-  pruneExpired({ persist: false });
+  pruneExpired();
   return notifications
     .filter((n) => isForUser(n, user))
     .filter((n) => {
@@ -274,7 +306,7 @@ export function listForUser(user, { limit = 50, category = null } = {}) {
 }
 
 export function unreadCountForUser(user, { category = null } = {}) {
-  pruneExpired({ persist: false });
+  pruneExpired();
   return notifications.filter((n) => {
     if (!isForUser(n, user) || n.read) return false;
     if (!category || category === "all") return true;
@@ -285,26 +317,28 @@ export function unreadCountForUser(user, { category = null } = {}) {
 export function markRead(id, user) {
   const note = notifications.find((n) => n.id === id && isForUser(n, user));
   if (!note) return false;
-  note.read = true;
-  persistAll();
+  if (!note.read) {
+    note.read = true;
+    markReadInDb([note.id]);
+  }
   return true;
 }
 
 export function markManyRead(ids, user) {
-  let changed = 0;
+  const changed = [];
   const set = new Set(ids || []);
   for (const n of notifications) {
     if (set.has(n.id) && isForUser(n, user) && !n.read) {
       n.read = true;
-      changed += 1;
+      changed.push(n.id);
     }
   }
-  if (changed) persistAll();
-  return changed;
+  markReadInDb(changed);
+  return changed.length;
 }
 
 export function markAllRead(user, { category = null } = {}) {
-  let changed = 0;
+  const changed = [];
   for (const n of notifications) {
     if (!isForUser(n, user) || n.read) continue;
     if (category && category !== "all") {
@@ -312,16 +346,16 @@ export function markAllRead(user, { category = null } = {}) {
       if (cat !== category) continue;
     }
     n.read = true;
-    changed += 1;
+    changed.push(n.id);
   }
-  if (changed) persistAll();
-  return changed;
+  markReadInDb(changed);
+  return changed.length;
 }
 
 export function dismissNotification(id, user) {
   const idx = notifications.findIndex((n) => n.id === id && isForUser(n, user));
   if (idx < 0) return false;
   notifications.splice(idx, 1);
-  persistAll();
+  deleteNotes([id]);
   return true;
 }
